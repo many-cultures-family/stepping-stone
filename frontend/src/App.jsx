@@ -154,6 +154,9 @@ function AnswerReviewRoute({ draftId }) {
         onRequestReview={review.request}
         onConfirmPrivacy={review.confirmPrivacy}
         onCancelPrivacy={review.cancelPrivacy}
+        onEditAnswer={review.editAnswer}
+        stale={review.stale}
+        staleIds={review.staleIds}
         // 요청 중에는 undefined 를 넘겨 '완성하기' 버튼을 끈다(AnswerReviewPage 의 canFinish).
         // 성공하면 작성 목록으로 간다. 목록의 '검토완료' 카드가 공식 사이트 제출을 안내한다
         onFinish={busy ? undefined : (undecidedSuggestions) => run(() => review.finish(undecidedSuggestions).then(() => navigate('/drafts')))}

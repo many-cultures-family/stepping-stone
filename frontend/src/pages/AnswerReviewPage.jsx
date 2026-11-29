@@ -47,6 +47,8 @@ const errorText = (code) => ERROR_TEXT[code] ?? '문제가 생겼어요. 다시 
 // - 제안은 자동으로 반영하지 않는다(R6). 사용자가 고른 반영·무시는 화면 상태로 들고 있다가
 //   onDecide 로 알린다(서버에는 저장하지 않는다). 미결정이 하나라도 남으면 '완성하기'를 막는다(R9).
 //   onFinish 는 미결정 제안 수를 넘겨 부른다 (서버 :complete 는 숫자만 받는다)
+// - 답변 고치기: 카드마다 '답변 고치기'로 고칠 수 있다(onEditAnswer, 브라우저 보관소에 저장). 검토를 받은 뒤 고치면
+//   stale(바뀐 칸 staleIds)이 되어 제안이 예전 답변 기준임을 알리고, 다시 검토를 받기 전에는 '완성하기'를 막는다
 // - writingCounts: 가상 작성 쪽 완성 조건 { remaining_required, unacknowledged_mismatches } (브라우저 보관 값으로 셈).
 //   하나라도 남으면 '완성하기'를 막고 작성 화면에서 고치도록 안내한다. 숫자가 0이 아닌 채로 :complete 를 부르면
 //   서버가 작성 건을 '반려'로 끝내 버리므로(되돌릴 수 없음) 버튼을 미리 끈다
@@ -55,6 +57,8 @@ export default function AnswerReviewPage({
   suggestions = [],
   reviewStatus = 'idle',
   limitReached = false,
+  stale = false,
+  staleIds = [],
   writingCounts = null,
   finishing = false,
   errorCode = null,
@@ -66,6 +70,7 @@ export default function AnswerReviewPage({
   onRequestReview,
   onConfirmPrivacy,
   onCancelPrivacy,
+  onEditAnswer,
   onDecide,
   onFinish,
   onBack,
@@ -90,7 +95,7 @@ export default function AnswerReviewPage({
   const busy = ['checking', 'privacy', 'loading'].includes(reviewStatus)
   const canRequest = Boolean(onRequestReview) && answers.length > 0 && emptyAnswers.length === 0 && !busy && !limitReached
   const writingLeft = writingCounts ? writingCounts.remaining_required + writingCounts.unacknowledged_mismatches : null
-  const canFinish = reviewed && pendingCount === 0 && writingLeft === 0 && Boolean(onFinish)
+  const canFinish = reviewed && !stale && pendingCount === 0 && writingLeft === 0 && Boolean(onFinish)
 
   const decide = (id, decision) => {
     setPicked((prev) => ({ ...prev, [id]: decision }))
@@ -142,6 +147,8 @@ export default function AnswerReviewPage({
                   key={answer.id}
                   answer={answer}
                   reviewed={reviewed}
+                  stale={reviewed && staleIds.includes(answer.id)}
+                  onEdit={onEditAnswer && !busy ? (value) => onEditAnswer(answer.id, value) : undefined}
                   suggestions={decided.filter((s) => s.form_field_id === answer.id)}
                   detections={detections.filter((d) => d.form_field_id === answer.id && d.decision)}
                   onDecide={decide}
@@ -158,6 +165,7 @@ export default function AnswerReviewPage({
               canRequest={canRequest}
               canFinish={canFinish}
               limitReached={limitReached}
+              stale={stale}
               writingCounts={writingCounts}
               finishing={finishing}
               onRequest={requestReview}
@@ -184,7 +192,7 @@ export default function AnswerReviewPage({
 }
 
 // 오른쪽(모바일은 아래) 요약: 검토 요청 → 남은 결정 수 → 검토 마치기
-function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, pendingCount, canRequest, canFinish, limitReached, writingCounts, finishing, onRequest, onFinish, onBack }) {
+function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, pendingCount, canRequest, canFinish, limitReached, stale, writingCounts, finishing, onRequest, onFinish, onBack }) {
   const loading = reviewStatus === 'loading' || reviewStatus === 'checking'
   const reviewed = reviewStatus === 'done'
 
@@ -213,7 +221,8 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
             {reviewStatus === 'loading' && 'AI가 답변을 읽고 있어요'}
             {reviewStatus === 'idle' && '검토를 받아 볼까요?'}
             {reviewStatus === 'error' && '검토를 받지 못했어요'}
-            {reviewed && (suggestionCount === 0
+            {reviewed && stale && '답변을 고쳤어요. 다시 검토를 받아 주세요'}
+            {reviewed && !stale && (suggestionCount === 0
               ? '고칠 곳이 없어요'
               : pendingCount > 0 ? `고를 제안이 ${pendingCount}개 남았어요` : '모든 제안을 골랐어요')}
           </Typography>
@@ -248,10 +257,28 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
             : `AI 검토는 한 작성 건에 ${REVIEW_LIMIT}번까지 받을 수 있어요.`}
         </Typography>
 
-        {reviewed && (
+        {reviewed && stale && (
           <>
             <Button
               variant="contained"
+              size="large"
+              disabled={!canRequest}
+              onClick={onRequest}
+              startIcon={<SparkleIcon size={16} />}
+            >
+              고친 답변으로 다시 검토 받기
+            </Button>
+            <Typography sx={{ fontSize: 13, color: ds.text2 }}>
+              지금 보이는 제안은 고치기 전 답변을 보고 만든 거예요. 다시 검토를 받아야 완성할 수 있어요.
+              다시 받으면 검토 횟수가 1번 줄어요.
+            </Typography>
+          </>
+        )}
+
+        {reviewed && (
+          <>
+            <Button
+              variant={stale ? 'outlined' : 'contained'}
               size="large"
               disabled={!canFinish}
               onClick={onFinish}
@@ -259,7 +286,7 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
             >
               {finishing ? '완성하고 있어요' : '완성하기'}
             </Button>
-            {pendingCount > 0 && (
+            {!stale && pendingCount > 0 && (
               <Typography sx={{ fontSize: 13, color: ds.text2 }}>
                 제안마다 '반영' 또는 '그대로 둘게요'를 골라야 완성할 수 있어요.
               </Typography>
@@ -269,9 +296,6 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
                 완성하면 작성 목록에서 공식 사이트 제출 안내를 볼 수 있어요.
               </Typography>
             )}
-            <Button color="inherit" disabled={!canRequest} onClick={onRequest}>
-              답변을 고쳤어요, 다시 검토 받기
-            </Button>
           </>
         )}
 
