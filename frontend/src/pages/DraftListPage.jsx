@@ -92,7 +92,7 @@ function progressIndex(d) {
 // next_action → '다음 할 일' 문구와 이동 경로 (DRAFT-STATUS-API.md 항목 1 표).
 // 버튼은 실제 서버에서 그 화면이 열리는 경우에만 둔다. 막다른 길이면 안내 문구만 보여 준다.
 // - PRIOR_INFO: 사전 정보 화면으로 보낸다. 사전 정보는 브라우저에 저장하고, 그 화면에서 작성을 시작한다(writing:start)
-// - REVIEW: 서술형 검토 화면(/drafts/:id/review, api/review.js [제안] 경로, #54)으로 보낸다
+// - REVIEW: 서술형 검토 화면(/drafts/:id/review, api/review.js, REVIEW-PRIVACY-API.md)으로 보낸다
 // - UPLOAD: 업로드 뒤 글자 인식을 못 마친 건(화면을 닫았거나 인식 요청이 실패). 카드에서 바로 인식을 다시 부른다
 //   (OCR-API.md 항목 1). /fields 로 보내면 409 DRAFT_STEP_INVALID 에 막힌다
 // - REJECTED: 같은 작성 건에 다른 파일을 다시 올린다(POST .../document:reupload, DATA-MODEL.md "문서 교체")

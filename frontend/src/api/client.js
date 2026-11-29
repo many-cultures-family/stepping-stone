@@ -4,12 +4,14 @@
 
 /** 서버 오류. code 는 docs/API.md 오류 코드 (예: FILE_TYPE_NOT_ALLOWED), 연결 실패는 NETWORK_ERROR */
 export class ApiError extends Error {
-  constructor(message, { status = null, code = null, errors = null } = {}) {
+  constructor(message, { status = null, code = null, errors = null, fieldIds = null } = {}) {
     super(message)
     this.status = status
     this.code = code
     // FIELDS_INVALID 등에서 함께 오는 [{ field_id, code }]
     this.errors = errors
+    // PII_REMAINING·ANSWERS_INCOMPLETE 에서 함께 오는 칸 id 목록 (REVIEW-PRIVACY-API.md 항목 3)
+    this.fieldIds = fieldIds
   }
 }
 
@@ -31,6 +33,7 @@ export async function request(path, { body, ...options } = {}) {
     let message = `요청 실패 (${res.status})`
     let code = null
     let errors = null
+    let fieldIds = null
     try {
       const data = await res.json()
       if (typeof data.detail === 'string') {
@@ -41,6 +44,7 @@ export async function request(path, { body, ...options } = {}) {
         code = data.detail.code
         message = code
         if (Array.isArray(data.detail.errors)) errors = data.detail.errors
+        if (Array.isArray(data.detail.field_ids)) fieldIds = data.detail.field_ids
       } else if (Array.isArray(data.errors)) {
         errors = data.errors
       }
@@ -52,7 +56,7 @@ export async function request(path, { body, ...options } = {}) {
       code = 'NETWORK_ERROR'
       message = '서버 연결 실패'
     }
-    throw new ApiError(message, { status: res.status, code, errors })
+    throw new ApiError(message, { status: res.status, code, errors, fieldIds })
   }
 
   return res.status === 204 ? null : res.json()
