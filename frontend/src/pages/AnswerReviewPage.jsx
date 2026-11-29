@@ -20,7 +20,7 @@ const ERROR_TEXT = {
   ANSWERS_INCOMPLETE: '서술형 칸 목록이 바뀌었어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   FIELD_NOT_FOUND: '서술형 칸 목록이 바뀌었어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   INVALID_REVIEW_REQUEST: '검토 요청을 보내지 못했어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
-  PII_REMAINING: '가리지 않은 개인정보가 남아 있어 AI 검토를 보내지 않았어요. 다시 검토 받기를 눌러 개인정보를 다시 골라 주세요.',
+  PII_REMAINING: '가리지 않은 개인정보가 남아 있어 AI 검토를 보내지 않았어요. 아래 칸의 답변에서 번호·주소 같은 개인정보를 지운 뒤 다시 시도해 주세요.',
   ANSWER_EMPTY: '비어 있는 답변이 있어요. 작성 화면에서 답변을 먼저 써 주세요.',
   REVIEW_NOT_DONE: '아직 고르지 않은 제안이나 개인정보가 있어 검토를 마칠 수 없어요.',
   PRIVACY_UNDECIDED: '개인정보를 어떻게 할지 먼저 정해야 AI 검토를 받을 수 있어요.',
@@ -54,6 +54,7 @@ export default function AnswerReviewPage({
   reviewStatus = 'idle',
   limitReached = false,
   errorCode = null,
+  errorFieldIds = [],
   detections = [],
   pendingDetections = [],
   privacyError = null,
@@ -117,6 +118,12 @@ export default function AnswerReviewPage({
                   action={canRequest && <Button color="inherit" size="small" onClick={requestReview}>다시 시도</Button>}
                 >
                   {errorText(errorCode)}
+                  {errorFieldIds.length > 0 && (
+                    // 서버가 알려 준 칸 (PII_REMAINING). 걸린 글자·위치는 서버가 주지 않는다
+                    <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+                      {answers.filter((a) => errorFieldIds.includes(a.id)).map((a) => <li key={a.id}>{a.label}</li>)}
+                    </Box>
+                  )}
                 </Alert>
               )}
               {answers.map((answer) => (
