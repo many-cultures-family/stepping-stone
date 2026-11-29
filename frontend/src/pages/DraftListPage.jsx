@@ -15,7 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { recognizeDocument } from '../api/documents.js'
-import { cancelDraft, listDrafts, REVERT_AVAILABLE, revertDraft, submitDraft } from '../api/drafts.js'
+import { cancelDraft, listDrafts, revertDraft, submitDraft } from '../api/drafts.js'
 import { useAuth } from '../auth/useAuth.js'
 import { AlertCircleIcon, ArrowIcon, CheckCircleIcon, DocumentIcon, SearchDocIcon, UploadIcon } from '../components/icons.jsx'
 import LoginRequired from '../components/LoginRequired.jsx'
@@ -37,6 +37,7 @@ const ERROR_TEXT = {
   DRAFT_STEP_INVALID: '이미 글자 인식을 마친 작성 건이에요.',
   DRAFT_NOT_EDITABLE: '반려되었거나 취소된 작성 건이에요.',
   REVERT_NOT_ALLOWED: '지금 단계에서는 되돌릴 수 없어요. 목록을 새로 불러왔어요.',
+  INVALID_REVERT_REQUEST: '되돌리기 요청을 보내지 못했어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   NETWORK_ERROR: '서버 연결 실패. 잠시 후 다시 시도해 주세요.',
 }
 const errorText = (e) => ERROR_TEXT[e?.code] ?? '문제가 생겼어요. 다시 시도해 주세요.'
@@ -112,11 +113,17 @@ const NEXT_ACTION = {
 // - REVIEW(검토완료) → 작성중: 검토 제안을 반영하거나 내용을 다시 고칠 때
 // - SUBMIT(작성완료, 제출 전) → 작성중: 제출 전에 다시 고칠 내용을 발견했을 때
 // 제출 기록이 있는 건(DONE)은 되돌리지 않는다. 가상 작성 입력값은 브라우저에 그대로 남는다
-// 서버 API 가 생기기 전에는 버튼을 보이지 않는다 (api/drafts.js REVERT_AVAILABLE)
+// open: 서버가 그 되돌리기를 여는지 (backend/app/drafts.py REVERT_TARGETS). 지금은 REVIEW(검토 → 작성)만 열려 있다.
+//   나머지 둘은 서버가 409 REVERT_NOT_ALLOWED 로 거절하므로 버튼을 보이지 않는다. 서버가 열면 open 을 true 로 바꾼다
 const REVERT = {
-  WRITING: { to: 'prior_info', label: '사전 정보 고치기', done: '사전 정보 단계로 돌아갔어요.' },
-  REVIEW: { to: 'writing', label: '다시 작성하기', done: '작성 단계로 돌아갔어요. 고친 뒤 다시 검토해 주세요.' },
-  SUBMIT: { to: 'writing', label: '다시 고치기', done: '작성 단계로 돌아갔어요. 고친 뒤 다시 검토해 주세요.' },
+  WRITING: { to: 'prior_info', label: '사전 정보 고치기', done: '사전 정보 단계로 돌아갔어요.', open: false },
+  REVIEW: { to: 'writing', label: '다시 작성하기', done: '작성 단계로 돌아갔어요. 고친 뒤 다시 검토해 주세요.', open: true },
+  SUBMIT: { to: 'writing', label: '다시 고치기', done: '작성 단계로 돌아갔어요. 고친 뒤 다시 검토해 주세요.', open: false },
+}
+/** 이 카드에 보일 되돌리기. 제출 기록이 있거나 서버가 아직 열지 않은 것이면 null */
+const revertFor = (draft) => {
+  const revert = REVERT[draft.next_action]
+  return revert?.open && !draft.submitted_at ? revert : null
 }
 
 const EMPTY_TEXT = {
@@ -259,7 +266,7 @@ export default function DraftListPage() {
 
   // 되돌리기 (api/drafts.js revertDraft). 확인 창 없이 바로 부른다 — 다시 앞으로 진행하면 되는 동작이다
   async function handleRevert(draft) {
-    const revert = REVERT[draft.next_action]
+    const revert = revertFor(draft)
     if (!revert) return
     setBusyId(draft.id)
     try {
@@ -504,7 +511,7 @@ function DraftCard({ draft, busy, onSubmit, onRecognize, onRevert, onCancel }) {
   const action = lateReject ? REJECTED_LATE : draft.next_action ? NEXT_ACTION[draft.next_action] : null
   const body = draft.next_action === 'REJECTED' ? rejectedBody(draft.reject_reason, lateReject) : action?.body
   const titleId = `draft-${draft.id}-title`
-  const revert = REVERT_AVAILABLE && !draft.submitted_at ? REVERT[draft.next_action] : null
+  const revert = revertFor(draft)
 
   return (
     <Box
