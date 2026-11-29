@@ -145,6 +145,7 @@ function AnswerReviewRoute({ draftId }) {
         suggestions={review.suggestions}
         reviewStatus={review.reviewStatus}
         limitReached={review.limitReached}
+        writingCounts={review.writingCounts}
         errorCode={review.errorCode}
         errorFieldIds={review.errorFieldIds}
         detections={review.detections}
@@ -153,8 +154,10 @@ function AnswerReviewRoute({ draftId }) {
         onRequestReview={review.request}
         onConfirmPrivacy={review.confirmPrivacy}
         onCancelPrivacy={review.cancelPrivacy}
-        // 요청 중에는 undefined 를 넘겨 '검토 마치기' 버튼을 끈다(AnswerReviewPage 의 canFinish)
+        // 요청 중에는 undefined 를 넘겨 '완성하기' 버튼을 끈다(AnswerReviewPage 의 canFinish).
+        // 성공하면 작성 목록으로 간다. 목록의 '검토완료' 카드가 공식 사이트 제출을 안내한다
         onFinish={busy ? undefined : (undecidedSuggestions) => run(() => review.finish(undecidedSuggestions).then(() => navigate('/drafts')))}
+        finishing={busy}
         onBack={() => navigate('/drafts')}
       />
     </>
@@ -192,6 +195,11 @@ function useSingleFlight() {
 
 const ACTION_ERROR_TEXT = {
   LOGIN_REQUIRED: '로그인이 필요해요. 다시 로그인해 주세요.',
+  // 완성하기(POST .../:complete, REVIEW-PRIVACY-API.md 항목 5)
+  REVIEW_NOT_DONE: 'AI 검토를 다시 받아야 완성할 수 있어요. 화면을 새로 고친 뒤 검토를 받아 주세요.',
+  CONDITION_UNMET: '아직 남은 완성 조건이 있어요. 오른쪽 안내를 확인해 주세요.',
+  DRAFT_NOT_EDITABLE: '이미 완성했거나 반려된 작성 건이에요. 내 작성 목록에서 확인해 주세요.',
+  DRAFT_STEP_INVALID: '이 작성 건은 지금 검토 단계가 아니에요. 내 작성 목록에서 확인해 주세요.',
   NETWORK_ERROR: '서버 연결 실패. 잠시 후 다시 시도해 주세요.',
 }
 

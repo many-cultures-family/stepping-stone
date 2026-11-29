@@ -22,7 +22,6 @@ const ERROR_TEXT = {
   INVALID_REVIEW_REQUEST: '검토 요청을 보내지 못했어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   PII_REMAINING: '가리지 않은 개인정보가 남아 있어 AI 검토를 보내지 않았어요. 아래 칸의 답변에서 번호·주소 같은 개인정보를 지운 뒤 다시 시도해 주세요.',
   ANSWER_EMPTY: '비어 있는 답변이 있어요. 작성 화면에서 답변을 먼저 써 주세요.',
-  REVIEW_NOT_DONE: '아직 고르지 않은 제안이나 개인정보가 있어 검토를 마칠 수 없어요.',
   PRIVACY_UNDECIDED: '개인정보를 어떻게 할지 먼저 정해야 AI 검토를 받을 수 있어요.',
   NETWORK_ERROR: '서버 연결 실패. 잠시 후 다시 시도해 주세요.',
 }
@@ -46,13 +45,18 @@ const errorText = (code) => ERROR_TEXT[code] ?? '문제가 생겼어요. 다시 
 //   사용자가 하나씩 정하고, 모두 정해야 AI 검토를 요청한다. 순서는 hooks/useAnswerReview.js 가 지킨다.
 //   detections: 결정이 끝난 감지 [{ id, form_field_id, start, end, kind, decision }] — 답변 카드에 표시한다
 // - 제안은 자동으로 반영하지 않는다(R6). 사용자가 고른 반영·무시는 화면 상태로 들고 있다가
-//   onDecide 로 알린다(서버에는 저장하지 않는다). 미결정이 하나라도 남으면 '검토 마치기'를 막는다(R9).
+//   onDecide 로 알린다(서버에는 저장하지 않는다). 미결정이 하나라도 남으면 '완성하기'를 막는다(R9).
 //   onFinish 는 미결정 제안 수를 넘겨 부른다 (서버 :complete 는 숫자만 받는다)
+// - writingCounts: 가상 작성 쪽 완성 조건 { remaining_required, unacknowledged_mismatches } (브라우저 보관 값으로 셈).
+//   하나라도 남으면 '완성하기'를 막고 작성 화면에서 고치도록 안내한다. 숫자가 0이 아닌 채로 :complete 를 부르면
+//   서버가 작성 건을 '반려'로 끝내 버리므로(되돌릴 수 없음) 버튼을 미리 끈다
 export default function AnswerReviewPage({
   answers = [],
   suggestions = [],
   reviewStatus = 'idle',
   limitReached = false,
+  writingCounts = null,
+  finishing = false,
   errorCode = null,
   errorFieldIds = [],
   detections = [],
@@ -85,7 +89,8 @@ export default function AnswerReviewPage({
   // 서술형 답변을 비워 두면 검토를 거절한다 (US-05 인수 조건)
   const busy = ['checking', 'privacy', 'loading'].includes(reviewStatus)
   const canRequest = Boolean(onRequestReview) && answers.length > 0 && emptyAnswers.length === 0 && !busy && !limitReached
-  const canFinish = reviewed && pendingCount === 0 && Boolean(onFinish)
+  const writingLeft = writingCounts ? writingCounts.remaining_required + writingCounts.unacknowledged_mismatches : null
+  const canFinish = reviewed && pendingCount === 0 && writingLeft === 0 && Boolean(onFinish)
 
   const decide = (id, decision) => {
     setPicked((prev) => ({ ...prev, [id]: decision }))
@@ -108,7 +113,13 @@ export default function AnswerReviewPage({
           // 답변 목록을 불러오지 못한 경우. 서술형 칸이 없는 빈 화면과 구분한다.
           <Alert severity="error">{errorText(errorCode)}</Alert>
         ) : answers.length === 0 ? (
-          <EmptyState onBack={onBack} />
+          <EmptyState
+            writingCounts={writingCounts}
+            canFinish={writingLeft === 0 && Boolean(onFinish)}
+            finishing={finishing}
+            onFinish={() => onFinish?.(0)}
+            onBack={onBack}
+          />
         ) : (
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 3, md: 4 }} sx={{ alignItems: 'flex-start' }}>
             <Stack spacing={3} sx={{ flex: 1, minWidth: 0, width: '100%' }}>
@@ -147,6 +158,8 @@ export default function AnswerReviewPage({
               canRequest={canRequest}
               canFinish={canFinish}
               limitReached={limitReached}
+              writingCounts={writingCounts}
+              finishing={finishing}
               onRequest={requestReview}
               onFinish={() => onFinish?.(pendingCount)}
               onBack={onBack}
@@ -171,7 +184,7 @@ export default function AnswerReviewPage({
 }
 
 // 오른쪽(모바일은 아래) 요약: 검토 요청 → 남은 결정 수 → 검토 마치기
-function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, pendingCount, canRequest, canFinish, limitReached, onRequest, onFinish, onBack }) {
+function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, pendingCount, canRequest, canFinish, limitReached, writingCounts, finishing, onRequest, onFinish, onBack }) {
   const loading = reviewStatus === 'loading' || reviewStatus === 'checking'
   const reviewed = reviewStatus === 'done'
 
@@ -206,6 +219,8 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
           </Typography>
         </Box>
 
+        <WritingConditions counts={writingCounts} />
+
         {emptyCount > 0 && (
           <Alert severity="warning">답변이 비어 있는 칸이 {emptyCount}개 있어요. 답변을 먼저 써야 검토를 받을 수 있어요.</Alert>
         )}
@@ -235,12 +250,23 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
 
         {reviewed && (
           <>
-            <Button variant="contained" size="large" disabled={!canFinish} onClick={onFinish}>
-              검토 마치기
+            <Button
+              variant="contained"
+              size="large"
+              disabled={!canFinish}
+              onClick={onFinish}
+              startIcon={finishing ? <CircularProgress size={18} color="inherit" /> : null}
+            >
+              {finishing ? '완성하고 있어요' : '완성하기'}
             </Button>
             {pendingCount > 0 && (
               <Typography sx={{ fontSize: 13, color: ds.text2 }}>
-                제안마다 '반영' 또는 '그대로 둘게요'를 골라야 검토를 마칠 수 있어요.
+                제안마다 '반영' 또는 '그대로 둘게요'를 골라야 완성할 수 있어요.
+              </Typography>
+            )}
+            {pendingCount === 0 && canFinish && (
+              <Typography sx={{ fontSize: 13, color: ds.text2 }}>
+                완성하면 작성 목록에서 공식 사이트 제출 안내를 볼 수 있어요.
               </Typography>
             )}
             <Button color="inherit" disabled={!canRequest} onClick={onRequest}>
@@ -259,17 +285,49 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, p
   )
 }
 
-// 검토할 서술형 답변이 없을 때 (DESIGN.md "빈 화면")
-function EmptyState({ onBack }) {
+// 가상 작성 쪽 완성 조건(R9). 남은 것이 있으면 완성하기 전에 작성 화면에서 고치도록 알린다
+function WritingConditions({ counts }) {
+  if (!counts) {
+    return <Alert severity="warning">작성 화면의 입력값을 확인하지 못해 아직 완성할 수 없어요. 화면을 새로 고쳐 주세요.</Alert>
+  }
+  const { remaining_required: required, unacknowledged_mismatches: mismatches } = counts
+  if (!required && !mismatches) return null
+  return (
+    <Alert severity="warning">
+      작성 화면에 아직 남은 것이 있어 완성할 수 없어요.
+      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+        {required > 0 && <li>비어 있는 필수 칸 {required}개</li>}
+        {mismatches > 0 && <li>사전 정보와 달라 확인이 필요한 칸 {mismatches}개</li>}
+      </Box>
+    </Alert>
+  )
+}
+
+// 이 문서에 서술형 칸이 없을 때 (DESIGN.md "빈 화면"). AI 검토 없이 바로 완성할 수 있다
+function EmptyState({ writingCounts, canFinish, finishing, onFinish, onBack }) {
   return (
     <Box sx={{ p: { xs: 3, md: 5 }, ...squircle(radius.card), bgcolor: ds.card, textAlign: 'center' }}>
       <Typography variant="h3" component="h2" sx={{ fontSize: 22 }}>검토할 서술형 답변이 없어요</Typography>
-      <Typography sx={{ color: ds.text2, mt: 1 }}>작성 화면에서 서술형 칸에 답변을 쓰면 여기서 AI 검토를 받을 수 있어요.</Typography>
-      {onBack && (
-        <Button variant="contained" size="large" onClick={onBack} sx={{ mt: 3 }}>
-          작성 화면으로 가기
+      <Typography sx={{ color: ds.text2, mt: 1 }}>이 문서에는 AI가 검토할 서술형 칸이 없어요. 작성한 내용이 맞으면 바로 완성해 주세요.</Typography>
+      <Box sx={{ maxWidth: 420, mx: 'auto', mt: 2, textAlign: 'left' }}>
+        <WritingConditions counts={writingCounts} />
+      </Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 3, justifyContent: 'center' }}>
+        <Button
+          variant="contained"
+          size="large"
+          disabled={!canFinish || finishing}
+          onClick={onFinish}
+          startIcon={finishing ? <CircularProgress size={18} color="inherit" /> : null}
+        >
+          {finishing ? '완성하고 있어요' : '완성하기'}
         </Button>
-      )}
+        {onBack && (
+          <Button color="inherit" size="large" onClick={onBack}>
+            내 작성 목록으로
+          </Button>
+        )}
+      </Stack>
     </Box>
   )
 }
