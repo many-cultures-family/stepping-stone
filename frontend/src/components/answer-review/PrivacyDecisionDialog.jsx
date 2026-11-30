@@ -28,11 +28,12 @@ const PRIVACY_KIND = {
   long_number: { title: '긴 번호', hint: '계좌·여권·카드 번호처럼 보이는 숫자예요.' },
 }
 
-// 결정 3가지 (R7). 값은 DATA-MODEL.md privacy_detection.decision 그대로
+// 결정 3가지 (R7). 값은 DATA-MODEL.md privacy_detection.decision 그대로.
+// AI 에 보낼 때: 유지 → [종류N], 검토 제외 → [가림N] 토큰 (utils/privacyDetect.js tokenizeAnswers). 값 자체는 어느 쪽도 보내지 않는다
 const PRIVACY_CHOICES = [
   { value: '삭제', title: '지울게요', body: '답변에서 이 부분을 지워요. 문장이 어색해지면 작성 화면에서 고쳐 주세요.' },
-  { value: '검토 제외', title: 'AI에게는 가릴게요', body: '답변에는 남기고, AI 검토에는 보내지 않아요.' },
-  { value: '유지', title: '그대로 둘게요', body: '답변에 남기고 AI 검토에도 그대로 보내요.' },
+  { value: '검토 제외', title: 'AI에게는 가릴게요', body: '답변에는 남기고, AI에게는 여기에 무엇이 있었는지도 알리지 않아요.' },
+  { value: '유지', title: '그대로 둘게요', body: "답변에 남기고, AI에게는 '전화번호'처럼 종류만 알려요. 값은 보내지 않아요." },
 ]
 
 const ERROR_TEXT = {
@@ -61,7 +62,7 @@ function Snippet({ value, start, end }) {
 
 /**
  * 개인정보 감지 결정 모달 (F-07, R7)
- * - detections: 결정 전인 감지 [{ id, field_answer_id, start, end, kind }]
+ * - detections: 결정 전인 감지 [{ id, form_field_id, start, end, kind }]
  * - answers: 감지 위치를 잘라 보여 줄 답변 [{ id, label, value }]
  * - 고르기 전에는 확인 버튼을 막는다. 미리 골라 두지 않는다(사용자가 직접 정한다).
  * - onConfirm([{ id, decision }]) / onCancel() — 취소하면 검토를 요청하지 않는다
@@ -112,7 +113,7 @@ export default function PrivacyDecisionDialog({ open, detections, answers, savin
 
         <Stack component="ol" spacing={2} sx={{ m: 0, mt: 2, p: 0 }}>
           {detections.map((d, i) => {
-            const answer = answers.find((a) => a.id === d.field_answer_id)
+            const answer = answers.find((a) => a.id === d.form_field_id)
             const kind = PRIVACY_KIND[d.kind] ?? { title: '개인정보' }
             const groupLabel = `${i + 1}번째 ${kind.title} 처리 방법`
             return (

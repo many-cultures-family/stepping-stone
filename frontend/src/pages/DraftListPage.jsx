@@ -93,7 +93,7 @@ function progressIndex(d) {
 // next_action → '다음 할 일' 문구와 이동 경로 (DRAFT-STATUS-API.md 항목 1 표).
 // 버튼은 실제 서버에서 그 화면이 열리는 경우에만 둔다. 막다른 길이면 안내 문구만 보여 준다.
 // - PRIOR_INFO: 사전 정보 화면으로 보낸다. 사전 정보는 브라우저에 저장하고, 그 화면에서 작성을 시작한다(writing:start)
-// - REVIEW: 서술형 검토 화면(/drafts/:id/review, api/review.js [제안] 경로, #54)으로 보낸다
+// - REVIEW: 서술형 검토 화면(/drafts/:id/review, api/review.js, REVIEW-PRIVACY-API.md)으로 보낸다
 // - UPLOAD: 업로드 뒤 글자 인식을 못 마친 건(화면을 닫았거나 인식 요청이 실패). 카드에서 바로 인식을 다시 부른다
 //   (OCR-API.md 항목 1). /fields 로 보내면 409 DRAFT_STEP_INVALID 에 막힌다
 // - REJECTED: 같은 작성 건에 다른 파일을 다시 올린다(POST .../document:reupload, DATA-MODEL.md "문서 교체")
@@ -109,9 +109,8 @@ const NEXT_ACTION = {
 }
 
 // 되돌리기 (제안서 상태 전이 표 '되돌릴 수 있나'). next_action → 되돌릴 곳과 버튼 문구
-// - WRITING(작성중) → 사전 정보: 작성하다가 사전 정보 자체가 틀렸음을 발견했을 때
 // - REVIEW(검토완료) → 작성중: 검토 제안을 반영하거나 내용을 다시 고칠 때
-// - SUBMIT(작성완료, 제출 전) → 작성중: 제출 전에 다시 고칠 내용을 발견했을 때
+// 작성중 → 사전 정보, 작성완료(제출 전) → 작성중은 서버(#78)가 아직 열지 않아 409 가 나므로 버튼을 두지 않는다.
 // 제출 기록이 있는 건(DONE)은 되돌리지 않는다. 가상 작성 입력값은 브라우저에 그대로 남는다
 // open: 서버가 그 되돌리기를 여는지 (backend/app/drafts.py REVERT_TARGETS). 지금은 REVIEW(검토 → 작성)만 열려 있다.
 //   나머지 둘은 서버가 409 REVERT_NOT_ALLOWED 로 거절하므로 버튼을 보이지 않는다. 서버가 열면 open 을 true 로 바꾼다

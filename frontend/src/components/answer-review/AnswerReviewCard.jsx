@@ -1,4 +1,5 @@
-import { Box, Button, Stack, Typography } from '@mui/material'
+import { useState } from 'react'
+import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material'
 import { ds, radius, squircle } from '../../theme.js'
 import ExplainableText from '../explain/ExplainableText.jsx'
 import { CheckCircleIcon } from '../icons.jsx'
@@ -13,7 +14,12 @@ const INTENT_KINDS = ['질문 의도']
 // suggestions: 이 답변에 대한 review_suggestion 배열
 // reviewed: 검토 결과를 받았는지. 받기 전에는 제안 영역을 그리지 않는다
 // detections: 이 답변에서 감지돼 결정이 끝난 개인정보 (F-07). '검토 제외'·'유지'만 남아 있다('삭제'는 답변에서 지워짐)
-export default function AnswerReviewCard({ answer, suggestions, reviewed, detections = [], onDecide }) {
+// onEdit(value): 답변 고치기. 없으면(검토 요청 중 등) 고치기 버튼을 숨긴다. 고친 값은 브라우저 보관소에 저장된다
+// stale: 검토를 받은 뒤 이 답변을 고쳤는지. 그러면 아래 제안은 고치기 전 답변 기준임을 알린다
+export default function AnswerReviewCard({ answer, suggestions, reviewed, stale = false, detections = [], onEdit, onDecide }) {
+  // 고치는 중인 글. null 이면 보기 모드
+  const [draft, setDraft] = useState(null)
+  const editing = draft !== null
   const fixes = suggestions.filter((s) => !INTENT_KINDS.includes(s.kind))
   const intents = suggestions.filter((s) => INTENT_KINDS.includes(s.kind))
   const pendingCount = suggestions.filter((s) => s.decision === '미결정').length
@@ -46,14 +52,55 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, detect
         <ExplainableText text={answer.guide} component="p" sentenceButton sx={{ color: ds.text2, mt: 1, wordBreak: 'keep-all' }} />
       )}
 
-      {/* 내가 쓴 답변 (자동으로 바뀌지 않는다, R6) */}
-      <Box sx={{ mt: 2.5, p: 2, ...squircle(radius.tile), bgcolor: ds.white, border: `1px solid ${empty ? ds.red : ds.line}` }}>
-        <Typography sx={{ fontSize: 12, fontWeight: 700, color: ds.muted, mb: 0.75 }}>내가 쓴 답변</Typography>
-        {empty
-          ? <Typography sx={{ color: ds.red }}>아직 답변을 쓰지 않았어요. 답변을 먼저 써야 검토를 받을 수 있어요.</Typography>
-          : <AnswerText value={answer.value} detections={detections} />}
+      {/* 내가 쓴 답변 (AI 제안으로 자동으로 바뀌지 않는다, R6. 사용자가 직접 고칠 수만 있다) */}
+      <Box sx={{ mt: 2.5, p: 2, ...squircle(radius.tile), bgcolor: ds.white, border: `1px solid ${empty && !editing ? ds.red : ds.line}` }}>
+        <Stack direction="row" sx={{ alignItems: 'center', mb: 0.75, minHeight: 28 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: ds.muted, flexGrow: 1 }}>내가 쓴 답변</Typography>
+          {onEdit && !editing && (
+            <Button size="small" color="inherit" onClick={() => setDraft(answer.value ?? '')} aria-label={`${answer.label} 답변 고치기`}>
+              답변 고치기
+            </Button>
+          )}
+        </Stack>
+        {editing ? (
+          <>
+            <TextField
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              multiline
+              minRows={3}
+              fullWidth
+              autoFocus
+              slotProps={{ htmlInput: { 'aria-label': `${answer.label} 답변` } }}
+            />
+            <Stack direction="row" spacing={1} sx={{ mt: 1, justifyContent: 'flex-end' }}>
+              <Button size="small" color="inherit" onClick={() => setDraft(null)}>취소</Button>
+              <Button
+                size="small"
+                variant="contained"
+                disabled={!onEdit}
+                onClick={() => {
+                  onEdit?.(draft)
+                  setDraft(null)
+                }}
+              >
+                다 고쳤어요
+              </Button>
+            </Stack>
+          </>
+        ) : empty ? (
+          <Typography sx={{ color: ds.red }}>아직 답변을 쓰지 않았어요. '답변 고치기'로 답변을 써야 검토를 받을 수 있어요.</Typography>
+        ) : (
+          <AnswerText value={answer.value} detections={detections} />
+        )}
       </Box>
       <PrivacyNote detections={detections} />
+
+      {stale && (
+        <Alert severity="info" sx={{ mt: 2 }}>
+          답변을 고쳤어요. 아래 제안은 고치기 전 답변을 보고 만든 거예요. 다시 검토를 받아 주세요.
+        </Alert>
+      )}
 
       {reviewed && suggestions.length === 0 && (
         <Typography sx={{ mt: 2.5, color: ds.text2 }}>AI가 고칠 곳을 찾지 못했어요. 이대로 써도 괜찮아요.</Typography>
@@ -76,7 +123,7 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, detect
   )
 }
 
-// 감지된 개인정보를 답변 안에서 표시한다. 가린 부분은 점선, 그대로 둔 부분은 주황 밑줄
+// 감지된 개인정보를 답변 안에서 표시한다. 가린 부분([가림N])은 점선, 그대로 둔 부분([종류N])은 주황 밑줄
 function AnswerText({ value, detections }) {
   const marks = [...detections].filter((d) => d.decision).sort((a, b) => a.start - b.start)
   const parts = []
@@ -100,7 +147,7 @@ function AnswerText({ value, detections }) {
         }}
       >
         {value.slice(d.start, d.end)}
-        <Box component="span" sx={visuallyHidden}>{hidden ? ' (AI에게 가림)' : ' (AI에게 보냄)'}</Box>
+        <Box component="span" sx={visuallyHidden}>{hidden ? ' (AI에게 가림)' : ' (AI에게 종류만 알림)'}</Box>
       </Box>,
     )
     at = d.end
@@ -116,7 +163,7 @@ function PrivacyNote({ detections }) {
   return (
     <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', rowGap: 0.5 }}>
       {hidden > 0 && <Pill tone="grey" size="sm">AI에게 가린 개인정보 {hidden}개</Pill>}
-      {kept > 0 && <Pill tone="orange" size="sm">AI에게 보낸 개인정보 {kept}개</Pill>}
+      {kept > 0 && <Pill tone="orange" size="sm">AI에게 종류만 알린 개인정보 {kept}개</Pill>}
     </Stack>
   )
 }
