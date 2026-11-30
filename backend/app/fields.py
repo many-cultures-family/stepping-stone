@@ -135,6 +135,7 @@ def _draft_response(draft_row):
         "step": draft_row["step"],
         "fields_confirmed_at": db.to_iso_z(draft_row["fields_confirmed_at"]),
         "reanalysis_count": draft_row["reanalysis_count"],
+        "reanalysis_limit": MAX_REANALYSIS_COUNT,
     }
 
 

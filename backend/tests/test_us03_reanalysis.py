@@ -40,6 +40,20 @@ def test_us03_infer_calls_l1_on_first_request(client, db, seed_user_id, monkeypa
     assert body["draft"]["reanalysis_count"] == 0
 
 
+# 화면이 기본값 3 대신 서버 한도를 쓰도록 draft 응답에 reanalysis_limit을 내려준다
+def test_us03_draft_response_includes_reanalysis_limit(
+    client, db, seed_user_id, monkeypatch
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_document(db, draft_id, masked_text="문서 내용")
+    monkeypatch.setattr(llm, "infer_fields", lambda **kwargs: FAKE_L1_FIELDS)
+
+    res = infer(client, draft_id)
+
+    assert res.status_code == 200
+    assert res.json()["draft"]["reanalysis_limit"] == 3
+
+
 # 멱등성: 본문에 flagged_field_ids 키가 없고 이미 fields가 있으면 L1을 다시 부르지 않는다
 def test_us03_infer_duplicate_call_reuses_stored_fields(
     client, db, seed_user_id, monkeypatch
