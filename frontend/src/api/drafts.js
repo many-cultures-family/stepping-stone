@@ -32,17 +32,16 @@ export function cancelDraft(draftId) {
   return request(`/drafts/${draftId}:cancel`, { method: 'POST' })
 }
 
-// 되돌리기 API 가 서버에 있는지. 백엔드 #78 로 생겨서 켠다 (false 면 작성 목록 카드에 되돌리기 버튼을 숨긴다).
-export const REVERT_AVAILABLE = true
-
 /**
- * 단계 되돌리기 POST /api/drafts/{id}:revert [제안] (제안서 상태 전이 표의 '되돌릴 수 있나', 백엔드 #78)
- * 본문 { to } — 지금 서버가 여는 것은 하나뿐이다.
- *   검토완료(review) → 작성중: { to: 'writing' }  검토 제안을 반영하거나 내용을 다시 고칠 때
- * 작성중 → 사전 정보, 작성완료(제출 전) → 작성중은 서버가 409 REVERT_NOT_ALLOWED 를 준다 (R11 연결과 함께 정할 예정)
+ * 단계 되돌리기 POST /api/drafts/{id}:revert (서버 backend/app/drafts.py, 제안서 상태 전이 표의 '되돌릴 수 있나')
+ * 본문 { to }. 서버가 지금 여는 것은 하나뿐이다 (drafts.py REVERT_TARGETS):
+ *   검토(status 수정, step review) → 작성: { to: 'writing' }  검토 제안을 반영하거나 내용을 다시 고칠 때
+ * 제안서의 나머지 두 가지(작성 → 사전 정보, 작성완료(성공, 제출 전) → 작성)는 R11 연결과 함께 정하기로 해서
+ * 서버가 409 REVERT_NOT_ALLOWED 로 거절한다. 화면은 그 버튼을 보이지 않는다 (DraftListPage REVERT 의 open).
  * 가상 작성 입력값은 브라우저에 있으므로 서버는 단계만 바꾼다. 검토·재분석 횟수는 되돌리지 않는다.
- * → { id, status, step, next_action }
- * 실패: 401, 403, 404 DRAFT_NOT_FOUND, 409 ALREADY_SUBMITTED(제출 기록이 있음) / REVERT_NOT_ALLOWED(그 단계에서 갈 수 없는 곳)
+ * → { id, status: '수정', step: 'writing', next_action: 'WRITING' }
+ * 실패: 401 LOGIN_REQUIRED, 403 FORBIDDEN_DRAFT, 404 DRAFT_NOT_FOUND,
+ *       400 INVALID_REVERT_REQUEST(본문 모양), 409 REVERT_NOT_ALLOWED(그 단계에서 갈 수 없는 곳)
  */
 export function revertDraft(draftId, to) {
   return request(`/drafts/${draftId}:revert`, { method: 'POST', body: { to } })
