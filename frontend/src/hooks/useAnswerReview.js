@@ -6,7 +6,9 @@
 // (REVIEW-PRIVACY-API.md "F-07은 브라우저에서 한다").
 // F-06 검토(api/review.js, REVIEW-PRIVACY-API.md 항목 2·3):
 // - 서버는 서술형 칸 목록(id·label·guide)만 준다. 답변은 가상 작성 화면이 브라우저에 둔 값(loadDraftInput)을 칸 id 로 짝짓는다
-// - 검토를 요청할 때 서술형 칸을 모두 { form_field_id, masked_text, tokens } 로 보낸다
+// - 검토를 요청할 때 서술형 칸을 모두 { form_field_id, masked_text, tokens } 로 보낸다.
+//   감지된 개인정보는 '유지'면 [종류N], '검토 제외'면 [가림N] 토큰으로 바꿔 보낸다 (utils/privacyDetect.js tokenizeAnswers).
+//   토큰 ↔ 원래 값 대응표는 이 훅의 메모리에만 두고, 받은 제안 속 토큰을 원래 값으로 되돌려 보여 준다
 // - 서버는 제안 위치·id 를 주지 않는다. 제안은 칸에만 붙고, id 는 화면이 만든다
 // - 작성 건마다 5번까지 받을 수 있다. 서버가 남은 횟수를 주지 않으므로 409 REVIEW_LIMIT_EXCEEDED 를 받으면 그때 막는다
 // - 제안 반영 여부는 서버에 저장하지 않는다. 화면(AnswerReviewPage)이 들고 있다가 검토 마치기 때 미결정 수만 보낸다
@@ -14,7 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getPrivacyRules } from '../api/privacy.js'
 import { finishReview, getReview, requestReview } from '../api/review.js'
 import { loadDraftInput } from '../utils/browserStore.js'
-import { applyDecisions, compileRules, detectInAnswers } from '../utils/privacyDetect.js'
+import { applyDecisions, compileRules, detectInAnswers, restoreTokens, tokenizeAnswers } from '../utils/privacyDetect.js'
 
 const undecided = (detections) => detections.filter((d) => !d.decision)
 
@@ -25,23 +27,20 @@ function withSavedValues(fields, draftId) {
 }
 
 /**
- * 검토 요청 본문 answers → [{ form_field_id, masked_text, tokens }].
- * '검토 제외'로 고른 부분은 같은 길이의 '*'로 가린다.
+ * 서버 제안을 화면용으로 바꾼다. 서버는 id 를 주지 않으므로 받은 순서로 만들고,
+ * 고친 문장·설명 속 토큰([전화번호1]·[가림1])은 그 칸의 대응표로 원래 값을 되돌린다
  */
-export function maskForReview(answers, detections) {
-  return answers.map((answer) => {
-    let value = answer.value ?? ''
-    for (const d of detections) {
-      if (d.form_field_id !== answer.id || d.decision !== '검토 제외') continue
-      value = value.slice(0, d.start) + '*'.repeat(d.end - d.start) + value.slice(d.end)
+function forScreen(suggestions, tokenMap) {
+  return suggestions.map((s, i) => {
+    const map = tokenMap[s.form_field_id]
+    return {
+      ...s,
+      id: `${s.form_field_id}-${i}`,
+      suggested_text: restoreTokens(s.suggested_text, map),
+      explanation: restoreTokens(s.explanation, map),
+      decision: '미결정',
     }
-    return { form_field_id: answer.id, masked_text: value, tokens: [] }
   })
-}
-
-/** 서버 제안에 화면용 id·결정을 붙인다. 서버는 id 를 주지 않으므로 받은 순서로 만든다 */
-function withIds(suggestions) {
-  return suggestions.map((s, i) => ({ ...s, id: `${s.form_field_id}-${i}`, decision: '미결정' }))
 }
 
 export function useAnswerReview(draftId) {
@@ -51,6 +50,8 @@ export function useAnswerReview(draftId) {
   const [reviewStatus, setReviewStatus] = useState('idle')
   const [errorCode, setErrorCode] = useState(null)
   const [privacyError, setPrivacyError] = useState(null)
+  // 422 PII_REMAINING 이 가리킨 칸 id (서버는 걸린 글자·위치는 주지 않는다)
+  const [errorFieldIds, setErrorFieldIds] = useState([])
   const [loaded, setLoaded] = useState(false)
   // 이 작성 건의 검토 횟수(5번)를 다 썼는지. 서버가 409 REVIEW_LIMIT_EXCEEDED 를 줄 때만 안다
   const [limitReached, setLimitReached] = useState(false)
@@ -85,12 +86,15 @@ export function useAnswerReview(draftId) {
   const runReview = useCallback(
     async (currentAnswers, currentDetections) => {
       setReviewStatus('loading')
+      // 대응표는 이 함수 안에서만 쓰고 버린다 (서버에 보내지 않음)
+      const { body, tokenMap } = tokenizeAnswers(currentAnswers, currentDetections)
       try {
-        const data = await requestReview(draftId, maskForReview(currentAnswers, currentDetections))
-        setSuggestions(withIds(data.suggestions ?? []))
+        const data = await requestReview(draftId, body)
+        setSuggestions(forScreen(data.suggestions ?? [], tokenMap))
         setReviewStatus('done')
       } catch (e) {
         if (e.code === 'REVIEW_LIMIT_EXCEEDED') setLimitReached(true)
+        setErrorFieldIds(e.code === 'PII_REMAINING' ? (e.fieldIds ?? []) : [])
         setErrorCode(e.code ?? null)
         setReviewStatus('error')
       }
@@ -104,6 +108,7 @@ export function useAnswerReview(draftId) {
       return 'checking'
     })
     setErrorCode(null)
+    setErrorFieldIds([])
     setPrivacyError(null)
     // 지금 답변을 다시 훑는다. 답변이 안 바뀐 곳은 예전 결정을 이어 쓴다
     const found = detectInAnswers(answers, rules.current, detections)
@@ -159,6 +164,7 @@ export function useAnswerReview(draftId) {
     reviewStatus,
     limitReached,
     errorCode,
+    errorFieldIds,
     privacyError,
     request,
     confirmPrivacy,

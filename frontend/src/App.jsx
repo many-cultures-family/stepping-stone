@@ -146,6 +146,7 @@ function AnswerReviewRoute({ draftId }) {
         reviewStatus={review.reviewStatus}
         limitReached={review.limitReached}
         errorCode={review.errorCode}
+        errorFieldIds={review.errorFieldIds}
         detections={review.detections}
         pendingDetections={review.pendingDetections}
         privacyError={review.privacyError}

@@ -76,7 +76,7 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, detect
   )
 }
 
-// 감지된 개인정보를 답변 안에서 표시한다. 가린 부분은 점선, 그대로 둔 부분은 주황 밑줄
+// 감지된 개인정보를 답변 안에서 표시한다. 가린 부분([가림N])은 점선, 그대로 둔 부분([종류N])은 주황 밑줄
 function AnswerText({ value, detections }) {
   const marks = [...detections].filter((d) => d.decision).sort((a, b) => a.start - b.start)
   const parts = []
@@ -100,7 +100,7 @@ function AnswerText({ value, detections }) {
         }}
       >
         {value.slice(d.start, d.end)}
-        <Box component="span" sx={visuallyHidden}>{hidden ? ' (AI에게 가림)' : ' (AI에게 보냄)'}</Box>
+        <Box component="span" sx={visuallyHidden}>{hidden ? ' (AI에게 가림)' : ' (AI에게 종류만 알림)'}</Box>
       </Box>,
     )
     at = d.end
@@ -116,7 +116,7 @@ function PrivacyNote({ detections }) {
   return (
     <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap', rowGap: 0.5 }}>
       {hidden > 0 && <Pill tone="grey" size="sm">AI에게 가린 개인정보 {hidden}개</Pill>}
-      {kept > 0 && <Pill tone="orange" size="sm">AI에게 보낸 개인정보 {kept}개</Pill>}
+      {kept > 0 && <Pill tone="orange" size="sm">AI에게 종류만 알린 개인정보 {kept}개</Pill>}
     </Stack>
   )
 }
