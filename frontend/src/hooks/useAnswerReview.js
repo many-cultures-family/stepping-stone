@@ -31,10 +31,23 @@ import { countWritingConditions } from '../utils/writingConditions.js'
 
 const undecided = (detections) => detections.filter((d) => !d.decision)
 
-/** 서버 칸 목록 + 브라우저 보관 답변 → [{ id, label, guide, value }] */
-function withSavedValues(fields, draftId) {
+/**
+ * 서버 칸 목록 + 브라우저 보관 답변 + 가상 작성 칸 정보 → [{ id, label, guide, value, required }]
+ * required: 선택 서술형 칸 결정(AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절)에 쓴다.
+ *   검토 칸 목록(GET /review)에는 required 가 없어 가상 작성 칸 정보(GET /form, field_id 가 같은 form_field id)에서 읽는다.
+ *   required 가 null(서버 값이 비어 있음)인 칸을 어떻게 볼지는 아직 정하지 않았다. 정해질 때까지 필수로 본다
+ *   (선택으로 보면 서버가 필수로 볼 때 400 ANSWER_EMPTY 로 막힌다. 필수로 보면 화면이 먼저 안내한다)
+ */
+function withSavedValues(fields, draftId, formFields = []) {
   const values = loadDraftInput(draftId)?.values ?? {}
-  return fields.map((f) => ({ id: f.id, label: f.label, guide: f.guide, value: values[String(f.id)] ?? '' }))
+  const optional = new Set(formFields.filter((f) => f.required === false).map((f) => f.field_id))
+  return fields.map((f) => ({
+    id: f.id,
+    label: f.label,
+    guide: f.guide,
+    value: values[String(f.id)] ?? '',
+    required: !optional.has(f.id),
+  }))
 }
 
 /** 답변 하나를 가상 작성 입력값(브라우저 보관소)에 합쳐 저장한다. 확인 기록(acks)은 그대로 둔다 */
@@ -101,7 +114,7 @@ export function useAnswerReview(draftId) {
         rules.current = compileRules(privacy.rules)
         const saved = loadDraftInput(draftId)
         setWriting({ fields: form.fields ?? [], values: saved?.values ?? {}, acks: saved?.acks ?? {}, prior: prior ?? {}, rules: priorRules })
-        setAnswers(withSavedValues(data.fields ?? [], draftId))
+        setAnswers(withSavedValues(data.fields ?? [], draftId, form.fields ?? []))
         setLoaded(true)
       })
       .catch((e) => {
