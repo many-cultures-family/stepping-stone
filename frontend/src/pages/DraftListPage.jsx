@@ -109,7 +109,7 @@ const NEXT_ACTION = {
 }
 
 // 되돌리기 (제안서 상태 전이 표 '되돌릴 수 있나'). next_action → 되돌릴 곳과 버튼 문구
-// - REVIEW(검토완료) → 작성중: 검토 제안을 반영하거나 내용을 다시 고칠 때
+// - REVIEW(작성중 탭, status 수정·step review) → 작성(step writing): 검토 제안을 반영하거나 내용을 다시 고칠 때
 // 작성중 → 사전 정보, 작성완료(제출 전) → 작성중은 서버(#78)가 아직 열지 않아 409 가 나므로 버튼을 두지 않는다.
 // 제출 기록이 있는 건(DONE)은 되돌리지 않는다. 가상 작성 입력값은 브라우저에 그대로 남는다
 // open: 서버가 그 되돌리기를 여는지 (backend/app/drafts.py REVERT_TARGETS). 지금은 REVIEW(검토 → 작성)만 열려 있다.
@@ -271,7 +271,8 @@ export default function DraftListPage() {
     try {
       const res = await revertDraft(draft.id, revert.to)
       setDrafts((list) => list.map((d) => (d.id === res.id ? { ...d, status: res.status, step: res.step, next_action: res.next_action } : d)))
-      // 검토완료 탭에서 되돌렸다면 카드가 사라지지 않게 작성중 탭으로 따라간다
+      // 지금 열린 REVIEW 되돌리기는 작성중 탭 안에서 끝나 탭이 그대로다.
+      // SUBMIT(검토완료 탭) 되돌리기를 열면 카드가 사라지지 않게 작성중 탭으로 따라간다
       setTab((t) => (t === 'reviewed' ? 'writing' : t))
       setToast({ severity: 'success', text: revert.done })
     } catch (e) {
