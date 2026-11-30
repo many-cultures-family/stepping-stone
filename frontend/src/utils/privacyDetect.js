@@ -45,17 +45,17 @@ export function findInText(text, compiled) {
   return merged
 }
 
-const keyOf = (d) => `${d.field_answer_id}:${d.start}:${d.end}:${d.kind}`
+const keyOf = (d) => `${d.form_field_id}:${d.start}:${d.end}:${d.kind}`
 
 /**
  * 답변 전체를 다시 훑는다. 위치·종류가 같은 감지는 예전 결정을 그대로 쓴다 (답변이 안 바뀌었으면 다시 묻지 않는다).
- * answers: [{ id, value }] · previous: 예전 감지 → [{ id, field_answer_id, start, end, kind, decision }]
+ * answers: [{ id, value }] · previous: 예전 감지 → [{ id, form_field_id, start, end, kind, decision }]
  */
 export function detectInAnswers(answers, compiled, previous = []) {
   const before = new Map(previous.map((d) => [keyOf(d), d]))
   return answers.flatMap((answer) =>
     findInText(answer.value, compiled).map((f) => {
-      const d = { field_answer_id: answer.id, ...f }
+      const d = { form_field_id: answer.id, ...f }
       return before.get(keyOf(d)) ?? { id: keyOf(d), ...d, decision: null }
     }),
   )
@@ -71,7 +71,7 @@ export function applyDecisions(answers, detections, decisions) {
   const decided = detections.map((d) => ({ ...d, decision: byId.get(d.id) ?? d.decision }))
   const kept = []
   const nextAnswers = answers.map((answer) => {
-    const mine = decided.filter((d) => d.field_answer_id === answer.id).sort((a, b) => a.start - b.start)
+    const mine = decided.filter((d) => d.form_field_id === answer.id).sort((a, b) => a.start - b.start)
     let value = answer.value ?? ''
     const removed = []
     // 뒤에서부터 지워야 앞쪽 위치가 그대로다

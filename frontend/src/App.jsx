@@ -132,7 +132,7 @@ function PriorInfoRoute({ draftId, language }) {
   )
 }
 
-// F-06 서술형 답변 검토 + F-07 개인정보 감지. 검토는 api/review.js([제안] 경로), 감지 규칙은 api/privacy.js(GET /api/privacy-rules)를 거친다.
+// F-06 서술형 답변 검토 + F-07 개인정보 감지. 검토는 api/review.js(REVIEW-PRIVACY-API.md), 감지 규칙은 api/privacy.js(GET /api/privacy-rules)를 거친다.
 function AnswerReviewRoute({ draftId }) {
   const review = useAnswerReview(draftId)
   const { busy, error, run, clearError } = useSingleFlight()
@@ -144,8 +144,7 @@ function AnswerReviewRoute({ draftId }) {
         answers={review.answers}
         suggestions={review.suggestions}
         reviewStatus={review.reviewStatus}
-        reviewCount={review.reviewCount}
-        reviewLimit={review.reviewLimit}
+        limitReached={review.limitReached}
         errorCode={review.errorCode}
         detections={review.detections}
         pendingDetections={review.pendingDetections}

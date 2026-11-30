@@ -61,7 +61,7 @@ function Snippet({ value, start, end }) {
 
 /**
  * 개인정보 감지 결정 모달 (F-07, R7)
- * - detections: 결정 전인 감지 [{ id, field_answer_id, start, end, kind }]
+ * - detections: 결정 전인 감지 [{ id, form_field_id, start, end, kind }]
  * - answers: 감지 위치를 잘라 보여 줄 답변 [{ id, label, value }]
  * - 고르기 전에는 확인 버튼을 막는다. 미리 골라 두지 않는다(사용자가 직접 정한다).
  * - onConfirm([{ id, decision }]) / onCancel() — 취소하면 검토를 요청하지 않는다
@@ -112,7 +112,7 @@ export default function PrivacyDecisionDialog({ open, detections, answers, savin
 
         <Stack component="ol" spacing={2} sx={{ m: 0, mt: 2, p: 0 }}>
           {detections.map((d, i) => {
-            const answer = answers.find((a) => a.id === d.field_answer_id)
+            const answer = answers.find((a) => a.id === d.form_field_id)
             const kind = PRIVACY_KIND[d.kind] ?? { title: '개인정보' }
             const groupLabel = `${i + 1}번째 ${kind.title} 처리 방법`
             return (
