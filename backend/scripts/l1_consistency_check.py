@@ -74,6 +74,18 @@ def summarize_fields(fields):
     ]
 
 
+def classify_failure(message):
+    # 재시도 대상(429/503)과 별개로 실패 유형을 집계한다 — read timeout은
+    # 쿼터 초과와 증상이 다르므로(응답 자체가 안 옴 vs 바로 거절) 구분해 둔다.
+    if "timed out" in message.lower():
+        return "timeout"
+    if "429" in message:
+        return "429"
+    if "503" in message:
+        return "503"
+    return "other"
+
+
 def call_with_retry(text, language, max_retries, retry_delay):
     attempt = 0
     while True:
@@ -97,17 +109,22 @@ def run_sample(sample, runs, language, sleep_seconds, max_retries, retry_delay):
         try:
             fields = call_with_retry(text, language, max_retries, retry_delay)
         except llm.LLMCallError as exc:
-            print(f"  [{i + 1}/{runs}] 호출 실패: {exc}")
-            results.append(None)
+            category = classify_failure(str(exc))
+            print(f"  [{i + 1}/{runs}] 호출 실패({category}): {exc}")
+            results.append({"ok": False, "category": category, "message": str(exc)})
             continue
-        results.append(fields)
+        results.append({"ok": True, "fields": fields})
         print(f"  [{i + 1}/{runs}] 항목 {len(fields)}개: {summarize_fields(fields)}")
     return results
 
 
 def report_sample(sample, results):
-    ok = [r for r in results if r is not None]
+    ok = [r["fields"] for r in results if r["ok"]]
+    failed = [r for r in results if not r["ok"]]
     print(f"  성공 {len(ok)}/{len(results)}회")
+    if failed:
+        failure_counts = Counter(r["category"] for r in failed)
+        print(f"  실패 유형별 개수: {dict(failure_counts)}")
     if not ok:
         return
 
