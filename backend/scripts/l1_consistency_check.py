@@ -15,6 +15,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -22,6 +23,11 @@ from app import llm
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = BACKEND_DIR / "tests" / "fixtures" / "llm_samples"
+
+# 무료 등급 Gemini 쿼터가 분당 요청 수를 엄격히 제한해 연속 호출이면 곧바로
+# 429(Too Many Requests)가 난다. 호출 사이 기본 대기(--sleep)와 429/503
+# 재시도(--max-retries, --retry-delay)로 쿼터 창을 피해 간다.
+RETRYABLE_STATUS_CODES = ("429", "503")
 
 SAMPLES = [
     {
@@ -68,12 +74,28 @@ def summarize_fields(fields):
     ]
 
 
-def run_sample(sample, runs, language):
+def call_with_retry(text, language, max_retries, retry_delay):
+    attempt = 0
+    while True:
+        try:
+            return llm.infer_fields(masked_text=text, language=language)
+        except llm.LLMCallError as exc:
+            retryable = any(code in str(exc) for code in RETRYABLE_STATUS_CODES)
+            if not retryable or attempt >= max_retries:
+                raise
+            attempt += 1
+            print(f"    재시도 {attempt}/{max_retries} ({exc}) — {retry_delay}초 대기")
+            time.sleep(retry_delay)
+
+
+def run_sample(sample, runs, language, sleep_seconds, max_retries, retry_delay):
     text = load_sample_text(sample["file"])
     results = []
     for i in range(runs):
+        if i > 0:
+            time.sleep(sleep_seconds)
         try:
-            fields = llm.infer_fields(masked_text=text, language=language)
+            fields = call_with_retry(text, language, max_retries, retry_delay)
         except llm.LLMCallError as exc:
             print(f"  [{i + 1}/{runs}] 호출 실패: {exc}")
             results.append(None)
@@ -143,6 +165,24 @@ def parse_args(argv):
     parser.add_argument(
         "--language", default="ko", help="L1에 보낼 language 코드 (기본 ko)"
     )
+    parser.add_argument(
+        "--sleep",
+        type=float,
+        default=20.0,
+        help="같은 샘플 안 호출 사이 대기 초 (기본 20 — 무료 쿼터 분당 제한 회피)",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=5,
+        help="429/503 응답 재시도 최대 횟수 (기본 5)",
+    )
+    parser.add_argument(
+        "--retry-delay",
+        type=float,
+        default=30.0,
+        help="재시도 전 대기 초 (기본 30)",
+    )
     return parser.parse_args(argv)
 
 
@@ -164,13 +204,22 @@ def main(argv=None):
 
     total_calls = len(samples) * args.runs
     print(f"커밋: {git_commit()}")
+    print(f"모델: {os.environ['GEMINI_MODEL']}")
     print(
-        f"샘플 {len(samples)}개 x {args.runs}회 = 총 {total_calls}회 Gemini 호출 예정\n"
+        f"샘플 {len(samples)}개 x {args.runs}회 = 총 {total_calls}회 Gemini 호출 예정"
+        f" (호출 사이 {args.sleep}초 대기, 429/503은 최대 {args.max_retries}회 재시도)\n"
     )
 
     for sample in samples:
         print(f"=== {sample['name']} — {sample['desc']} ({args.runs}회) ===")
-        results = run_sample(sample, args.runs, args.language)
+        results = run_sample(
+            sample,
+            args.runs,
+            args.language,
+            args.sleep,
+            args.max_retries,
+            args.retry_delay,
+        )
         report_sample(sample, results)
         print()
 
