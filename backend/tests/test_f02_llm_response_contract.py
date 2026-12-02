@@ -147,13 +147,7 @@ def test_infer_rejects_wrong_type_field_without_saving_anything(
 # (c) 빠진 필드: _validate_field_shape는 "있으면 타입만" 보므로 label·bbox가 아예
 # 없어도 통과한다. app/fields.py는 빈 문자열/빈 객체로 저장하고, compute_errors는
 # format_code·required만 보므로 이 항목에는 어떤 오류도 표시되지 않는다
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "[구현 전] L1 응답에 label·bbox가 아예 빠져도 _validate_field_shape·"
-        "compute_errors 둘 다 걸러내지 않고 빈 라벨/빈 bbox로 조용히 저장된다"
-    ),
-)
+@pytest.mark.xfail(strict=True, reason="[미배정] label·bbox 누락 시 오류 없음")
 def test_infer_flags_error_when_label_and_bbox_are_missing(
     client, db, seed_user_id, monkeypatch
 ):
