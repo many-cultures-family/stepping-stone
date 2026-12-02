@@ -208,3 +208,50 @@ def test_reanalysis_accepts_flagged_item_returned_unchanged(
     assert body["fields"][0]["label"] == "이매일 주소"
     assert body["draft"]["reanalysis_count"] == 1
     assert "errors" not in body
+
+
+# ── 3. 연속 재분석: 이전 재분석이 지운 예전 id를 다음 요청이 그대로 보내면 ──
+# (화면은 응답을 그대로 전체 교체하고 재분석 버튼을 처리 중에 비활성화하므로 정상 사용으로는
+# 안 일어나지만, 여러 탭·새로고침 지연 등으로 화면이 예전 id를 들고 재분석을 또 요청할 수 있다.
+# known_ids는 요청마다 DB에서 새로 읽으므로, 1차 재분석이 지운 예전 id는 2차 요청에서
+# "아예 없던 id"와 똑같이 404로 거절된다 — 엉뚱한 항목에 붙거나 조용히 무시되지 않는다)
+def test_second_reanalysis_rejects_id_deleted_by_first_reanalysis(
+    client, db, seed_user_id, monkeypatch
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_document(db, draft_id, masked_text="문서 내용")
+    old_id = insert_form_field(
+        db, draft_id, label="항목1", format_code="name", required=1
+    )
+
+    _gemini_returns(
+        monkeypatch,
+        [
+            {
+                "label": "항목1(1차 재추론)",
+                "format_code": "name",
+                "required": True,
+                "description": "설명",
+                "bbox": {"page": 1, "x": 0, "y": 0, "w": 0.1, "h": 0.1},
+            }
+        ],
+    )
+    res1 = infer(client, draft_id, {"flagged_field_ids": [old_id]})
+    assert res1.status_code == 200
+    new_id = res1.json()["fields"][0]["id"]
+    assert new_id != old_id
+
+    # 2차 요청: 1차가 이미 지운 old_id를 화면이 계속 들고 보낸 경우
+    res2 = infer(client, draft_id, {"flagged_field_ids": [old_id]})
+
+    assert res2.status_code == 404
+    assert res2.json() == {"detail": {"code": "FIELD_NOT_FOUND"}}
+    # 거절됐으니 1차 결과는 그대로 남고, 재분석 횟수도 더 늘지 않는다
+    row = db.execute(
+        "SELECT reanalysis_count FROM draft WHERE id = ?", (draft_id,)
+    ).fetchone()
+    assert row["reanalysis_count"] == 1
+    remaining = db.execute(
+        "SELECT id FROM form_field WHERE draft_id = ?", (draft_id,)
+    ).fetchall()
+    assert [r["id"] for r in remaining] == [new_id]
