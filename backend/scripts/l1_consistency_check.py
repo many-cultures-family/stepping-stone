@@ -18,11 +18,15 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
 from app import llm
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = BACKEND_DIR / "tests" / "fixtures" / "llm_samples"
+
+# app/llm.py _call_gemini의 20초 urlopen 타임아웃에 근접하는지 보는 기준(초)
+NEAR_TIMEOUT_SECONDS = 15
 
 # 무료 등급 Gemini 쿼터가 분당 요청 수를 엄격히 제한해 연속 호출이면 곧바로
 # 429(Too Many Requests)가 난다. 호출 사이 기본 대기(--sleep)와 429/503
@@ -87,17 +91,33 @@ def classify_failure(message):
 
 
 def call_with_retry(text, language, max_retries, retry_delay):
+    """L1을 호출하고 (최종 결과 dict, 시도별 응답 시간 기록 리스트)를 돌려준다.
+
+    재시도로 여러 번 호출해도 예외를 던지지 않고 마지막 시도 결과를 담아 돌려준다 —
+    run_sample이 성공/실패와 무관하게 모든 시도의 응답 시간을 모을 수 있게 한다."""
     attempt = 0
+    timings = []
     while True:
+        start = time.monotonic()
         try:
-            return llm.infer_fields(masked_text=text, language=language)
+            fields = llm.infer_fields(masked_text=text, language=language)
         except llm.LLMCallError as exc:
-            retryable = any(code in str(exc) for code in RETRYABLE_STATUS_CODES)
-            if not retryable or attempt >= max_retries:
-                raise
+            elapsed = time.monotonic() - start
+            category = classify_failure(str(exc))
+            timings.append({"ok": False, "elapsed": elapsed, "category": category})
+            if category not in RETRYABLE_STATUS_CODES or attempt >= max_retries:
+                return {
+                    "ok": False,
+                    "category": category,
+                    "message": str(exc),
+                }, timings
             attempt += 1
             print(f"    재시도 {attempt}/{max_retries} ({exc}) — {retry_delay}초 대기")
             time.sleep(retry_delay)
+        else:
+            elapsed = time.monotonic() - start
+            timings.append({"ok": True, "elapsed": elapsed})
+            return {"ok": True, "fields": fields}, timings
 
 
 def run_sample(sample, runs, language, sleep_seconds, max_retries, retry_delay):
@@ -106,15 +126,20 @@ def run_sample(sample, runs, language, sleep_seconds, max_retries, retry_delay):
     for i in range(runs):
         if i > 0:
             time.sleep(sleep_seconds)
-        try:
-            fields = call_with_retry(text, language, max_retries, retry_delay)
-        except llm.LLMCallError as exc:
-            category = classify_failure(str(exc))
-            print(f"  [{i + 1}/{runs}] 호출 실패({category}): {exc}")
-            results.append({"ok": False, "category": category, "message": str(exc)})
-            continue
-        results.append({"ok": True, "fields": fields})
-        print(f"  [{i + 1}/{runs}] 항목 {len(fields)}개: {summarize_fields(fields)}")
+        result, timings = call_with_retry(text, language, max_retries, retry_delay)
+        result["timings"] = timings
+        results.append(result)
+        if result["ok"]:
+            fields = result["fields"]
+            last_elapsed = timings[-1]["elapsed"]
+            print(
+                f"  [{i + 1}/{runs}] 항목 {len(fields)}개 ({last_elapsed:.1f}초):"
+                f" {summarize_fields(fields)}"
+            )
+        else:
+            print(
+                f"  [{i + 1}/{runs}] 호출 실패({result['category']}): {result['message']}"
+            )
     return results
 
 
@@ -125,6 +150,20 @@ def report_sample(sample, results):
     if failed:
         failure_counts = Counter(r["category"] for r in failed)
         print(f"  실패 유형별 개수: {dict(failure_counts)}")
+
+    all_timings = [t for r in results for t in r["timings"]]
+    success_elapsed = sorted(t["elapsed"] for t in all_timings if t["ok"])
+    near_timeout = sum(1 for t in all_timings if t["elapsed"] >= NEAR_TIMEOUT_SECONDS)
+    if success_elapsed:
+        print(
+            f"  성공 호출 응답 시간(초): 최소 {success_elapsed[0]:.1f},"
+            f" 중앙값 {median(success_elapsed):.1f}, 최대 {success_elapsed[-1]:.1f}"
+        )
+    print(
+        f"  {NEAR_TIMEOUT_SECONDS}초 이상 걸린 호출(앱 타임아웃 20초 근접):"
+        f" {near_timeout}/{len(all_timings)}건(재시도 포함)"
+    )
+
     if not ok:
         return
 
