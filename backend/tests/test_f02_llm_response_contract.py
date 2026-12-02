@@ -82,6 +82,7 @@ def test_reanalysis_label_only_change_keeps_other_field_format_code_mapped(
 
 # ── 2. 규칙 위반 응답: _validate_field_shape 등이 실제로 어떻게 처리하는지 고정한다 ──
 
+
 # (a) 허용되지 않은 format_code: llm.py는 format_code를 문자열이기만 하면 통과시키고
 # (주석 "format_code·required가 허용 목록 안인지는 app/fields.py compute_errors 몫"),
 # app/fields.py가 저장은 그대로 한 뒤 조회 때마다 errors로 표시한다 — 거절하지 않는다
