@@ -193,6 +193,23 @@ def _build_prompt(masked_text, language, existing_fields, flagged_field_ids):
             "label은 그 줄 위의 제목으로 정한다(예: 개인정보 수집·이용 동의). "
             "예/아니오, 있음/없음, 남/여처럼 보기를 고르는 줄도 같다. 동의 여부 항목은 required를 true로 한다."
         ),
+        # 같은 입력에 형식이 바뀌는 문제는 형식 규칙을 프롬프트에 못 박아 잡는다
+        # (AI-plan docs/decisions/l1-direction-and-optional-long-text.md 1절. temperature는 재현 테스트 뒤 다시 정함)
+        (
+            "format_code 고르는 규칙. 위에서부터 처음 맞는 것 하나를 고르고, 같은 칸에는 늘 같은 형식을 쓴다.\n"
+            "- signature: 서명·날인·(인) 자리\n"
+            "- choice: □ 상자나 보기 중 하나를 고르는 칸(동의 여부, 예/아니오, 남/여)\n"
+            "- date: 날짜(생년월일, 신청일, '년 월 일' 줄). 나이·기간은 date가 아니다\n"
+            "- phone: 전화번호·휴대전화·연락처\n"
+            "- email: 이메일\n"
+            "- name: 사람 이름(성명, 보호자 성명, 작성자 성명). 학교·기관 이름은 name이 아니다\n"
+            "- address: 주소·거주지\n"
+            "- number: 숫자만 쓰는 칸(나이, 학년, 인원, 금액, 접수번호 같은 번호)\n"
+            "- long_text: 문장으로 쓰는 칸(사유, 하고 싶은 말, 내용, 의견)\n"
+            "- short_text: 위 어디에도 맞지 않는 짧은 글자 칸(학교명, 관계, 직업)\n"
+            "항목은 문서에 나오는 순서(페이지, 위에서 아래, 왼쪽에서 오른쪽)로 돌려준다. "
+            "label은 문서에 적힌 칸 이름을 쓰되 끝의 콜론(:), 괄호 속 작성 안내, 번호 기호(1., ①)는 뺀다."
+        ),
         f"사용 언어 코드: {language}",
         f"문서 텍스트:\n{masked_text}",
     ]

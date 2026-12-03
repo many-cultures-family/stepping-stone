@@ -355,3 +355,24 @@ def test_reanalysis_prompt_also_asks_to_fix_ocr_typo_labels(monkeypatch):
         flagged_field_ids=[1],
     )
     assert "오타" in fake_call.prompt
+
+
+# L1 방향 결정 1절: 같은 입력에 형식이 바뀌는 문제는 temperature가 아니라 프롬프트의 형식 규칙으로 잡는다
+def test_prompt_fixes_format_code_rules(monkeypatch):
+    captured = {}
+
+    def fake_call(prompt):
+        captured["prompt"] = prompt
+        return "[]"
+
+    monkeypatch.setattr(llm, "_call_gemini", fake_call)
+    llm.infer_fields(masked_text="@p1 0.1,0.2,0.3,0.02 | 연락처", language="vi")
+    prompt = captured["prompt"]
+
+    assert "format_code 고르는 규칙" in prompt
+    # 형식마다 고르는 기준이 하나씩 있다
+    for code in llm.FORMAT_CODES:
+        assert f"{code}:" in prompt
+    # 항목 순서·label 모양도 정해 둔다
+    assert "문서에 나오는 순서" in prompt
+    assert "콜론" in prompt
