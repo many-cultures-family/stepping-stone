@@ -253,6 +253,69 @@ def test_review_request_answer_empty(client, draft, fake_l3, text_b):
     assert res.json() == {"detail": {"code": "ANSWER_EMPTY"}}
 
 
+# 선택 서술형 칸 결정 (AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절, B안)
+@pytest.fixture
+def optional_draft(db, seed_user_id):
+    """review 단계 작성 건 + 필수 서술형 칸 1개 + 선택 서술형 칸 1개 → (draft_id, 필수 칸 id, 선택 칸 id)"""
+    d = insert_draft(db, seed_user_id, "수정", "review", fields_confirmed_at=CONFIRMED)
+    a = insert_form_field(db, d, label="신청 사유", format_code="long_text")
+    b = insert_form_field(
+        db, d, label="하고 싶은 말", format_code="long_text", required=0
+    )
+    return d, a, b
+
+
+@pytest.mark.parametrize("text_b", ["", "   \n"])
+def test_review_request_skips_empty_optional_answer(
+    client, db, optional_draft, fake_l3, text_b
+):
+    d, a, b = optional_draft
+    res = _post(client, d, _answers(a, b, text_b=text_b))
+    assert res.status_code == 200
+    sent = fake_l3.calls[0][0]
+    assert [x["form_field_id"] for x in sent] == [a]
+    row = _draft_row(db, d)
+    assert row["review_count"] == 1
+    assert row["reviewed_at"] is not None
+
+
+def test_review_request_empty_required_answer_still_rejected(
+    client, optional_draft, fake_l3
+):
+    d, a, b = optional_draft
+    res = _post(client, d, _answers(a, b, text_a="", tokens_a=()))
+    assert res.status_code == 400
+    assert res.json() == {"detail": {"code": "ANSWER_EMPTY"}}
+    assert fake_l3.calls == []
+
+
+def test_review_request_all_optional_empty_passes_without_l3(
+    client, db, seed_user_id, fake_l3
+):
+    d = insert_draft(db, seed_user_id, "수정", "review", fields_confirmed_at=CONFIRMED)
+    a = insert_form_field(db, d, format_code="long_text", required=0)
+    b = insert_form_field(db, d, format_code="long_text", required=0)
+    res = _post(client, d, _answers(a, b, text_a="", text_b=" ", tokens_a=()))
+    assert res.status_code == 200
+    assert res.json() == {"suggestions": []}
+    assert fake_l3.calls == []
+    row = _draft_row(db, d)
+    assert row["review_count"] == 0
+    assert row["reviewed_at"] is not None
+
+
+def test_review_request_null_required_empty_is_treated_as_required(
+    client, db, seed_user_id, fake_l3
+):
+    # required가 NULL인 칸을 어떻게 볼지는 미정. 정해질 때까지 화면(t54)과 같이 필수로 본다
+    d = insert_draft(db, seed_user_id, "수정", "review", fields_confirmed_at=CONFIRMED)
+    a = insert_form_field(db, d, format_code="long_text")
+    b = insert_form_field(db, d, format_code="long_text", required=None)
+    res = _post(client, d, _answers(a, b, text_b=""))
+    assert res.status_code == 400
+    assert res.json() == {"detail": {"code": "ANSWER_EMPTY"}}
+
+
 @pytest.mark.parametrize(
     "body",
     [

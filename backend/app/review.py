@@ -50,7 +50,7 @@ def load_draft(conn, draft_id, user, step):
 def long_text_fields(conn, draft_id):
     """검토 대상: format_code가 long_text(서술형)인 칸만, form_field id 순"""
     return conn.execute(
-        "SELECT id, label, guide_text, description FROM form_field "
+        "SELECT id, label, guide_text, description, required FROM form_field "
         "WHERE draft_id = ? AND format_code = 'long_text' ORDER BY id",
         (draft_id,),
     ).fetchall()
@@ -182,11 +182,16 @@ async def request_review(
             status_code=400,
             detail={"code": "ANSWERS_INCOMPLETE", "field_ids": missing + duplicated},
         )
-    if any(not a["masked_text"].strip() for a in answers):
+    # 빈 답변: 필수 칸이면 400 ANSWER_EMPTY, 선택 칸(required 0)이면 L3에 보내지 않는다
+    # (AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절).
+    # required가 NULL인 칸은 어떻게 볼지 미정이라 화면(t54)과 같이 필수로 본다
+    empty = [a for a in answers if not a["masked_text"].strip()]
+    if any(_is_required(fields[a["form_field_id"]]) for a in empty):
         raise HTTPException(status_code=400, detail={"code": "ANSWER_EMPTY"})
+    answers = [a for a in answers if a["masked_text"].strip()]
 
     if not answers:
-        # 서술형 칸이 0개인 작성 건: L3 없이 검토를 마친 것으로 본다 (횟수는 세지 않는다)
+        # 서술형 칸이 0개이거나 모두 빈 선택 칸: L3 없이 검토를 마친 것으로 본다 (횟수는 세지 않는다)
         _mark_reviewed(draft_id, count=False)
         return {"suggestions": []}
 
@@ -234,6 +239,11 @@ async def request_review(
 
     _mark_reviewed(draft_id, count=True)
     return {"suggestions": kept}
+
+
+def _is_required(field):
+    """선택 칸은 required가 0인 칸만. NULL은 필수로 본다 (미정)"""
+    return field["required"] != 0
 
 
 def _mark_reviewed(draft_id, count):
