@@ -19,7 +19,7 @@ export function getInputFormats() {
  * { draft: { id, status, step, fields_confirmed_at, reanalysis_count },
  *   fields: [{ id, label, format_code, format_label, format_example, required, prior_info_key,
  *              description, bbox, flagged_wrong }],
- *   errors?: [{ field_id, code: 'FORMAT_CODE_INVALID' | 'REQUIRED_MISSING' }] }
+ *   errors?: [{ field_id, code: 'FORMAT_CODE_INVALID' | 'REQUIRED_MISSING' | 'LABEL_MISSING' | 'BBOX_MISSING' }] }
  */
 
 /**

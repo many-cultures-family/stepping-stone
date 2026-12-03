@@ -120,7 +120,8 @@ def insert_form_field(conn, draft_id, **overrides):
         "description": "설명",
         "guide_text": None,
         "options": None,
-        "bbox": "{}",
+        # L1 응답 스키마의 bbox 모양. 비어 있으면 compute_errors가 BBOX_MISSING을 낸다 (t67)
+        "bbox": {"page": 1, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.03},
         "flagged_wrong": 0,
     }
     row.update(overrides)
