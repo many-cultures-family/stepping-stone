@@ -177,6 +177,79 @@ def test_judge_sample_fails_when_protect_label_changed_in_one_of_ten_calls():
     assert any("출신국가" in reason for reason in reasons)
 
 
+def test_judge_sample_fails_when_fixed_label_missing_from_all_calls():
+    # PR #97 재리뷰(sjy0128, [P2]): "오타가 하나라도 남으면 실패"만 보면, 오타도
+    # 교정 라벨도 아예 없는 응답('성명'만 반환)은 typo_count == 0이라 통과해 버렸다.
+    sample = _sample("typo_labels")
+    results = [_ok([{"label": "성명", "format_code": "name"}]) for _ in range(3)]
+
+    passed, reasons = judge_sample(sample, results)
+
+    assert passed is False
+    assert any("생년월일" in reason and "없음" in reason for reason in reasons)
+    assert any("이메일" in reason and "없음" in reason for reason in reasons)
+    assert any("접수번호" in reason and "없음" in reason for reason in reasons)
+
+
+def test_judge_sample_fails_when_success_ratio_below_half():
+    # PR #97 리뷰 [P3]: 10번 중 9번이 429 등으로 실패하고 1번만 정상이어도 통과했다.
+    sample = _sample("typo_labels")
+    results = [_ok(FIXED_TYPO_FIELDS) for _ in range(4)] + [
+        {"ok": False, "category": "429", "message": "x", "timings": []}
+        for _ in range(6)
+    ]
+
+    passed, reasons = judge_sample(sample, results)
+
+    assert passed is False
+    assert any("4/10" in reason for reason in reasons)
+
+
+def test_judge_sample_passes_when_success_ratio_is_exactly_half():
+    sample = _sample("typo_labels")
+    results = [_ok(FIXED_TYPO_FIELDS) for _ in range(5)] + [
+        {"ok": False, "category": "429", "message": "x", "timings": []}
+        for _ in range(5)
+    ]
+
+    assert judge_sample(sample, results) == (True, [])
+
+
+def test_main_typo_labels_returns_nonzero_when_fixed_label_missing_from_all_calls(
+    monkeypatch,
+):
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
+    responses = [[{"label": "성명", "format_code": "name"}]] * 10
+    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+
+    exit_code = script.main(["--samples", "typo_labels"])
+
+    assert exit_code != 0
+
+
+def test_main_typo_labels_returns_nonzero_when_success_ratio_below_half(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
+
+    def _flaky(prompt, schema=None):
+        _flaky.calls += 1
+        if _flaky.calls <= 4:
+            return json.dumps(FIXED_TYPO_FIELDS)
+        raise llm.LLMCallError("Gemini 호출 실패: HTTP Error 429: Too Many Requests")
+
+    _flaky.calls = 0
+    monkeypatch.setattr(llm, "_call_gemini", _flaky)
+
+    # 재시도를 끄지 않으면 429 응답마다 재시도가 추가로 _call_gemini를 불러
+    # 성공/실패 호출 수(--runs)와 _flaky.calls 수가 어긋난다
+    exit_code = script.main(["--samples", "typo_labels", "--max-retries", "0"])
+
+    assert exit_code != 0
+
+
 def test_main_typo_labels_returns_nonzero_when_only_first_call_is_fixed(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "dummy")
     monkeypatch.setenv("GEMINI_MODEL", "dummy")

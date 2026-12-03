@@ -33,6 +33,11 @@ NEAR_TIMEOUT_SECONDS = 15
 # 재시도(--max-retries, --retry-delay)로 쿼터 창을 피해 간다.
 RETRYABLE_STATUS_CODES = ("429", "503")
 
+# PR #97 리뷰 [P3](sjy0128): 10번 중 1번만 성공해도 그 1번이 정상이면 통과했다.
+# 성공 표본이 너무 적으면 판정 자체가 우연(쿼터 눈치껏 한 번 통과)에 좌우되기
+# 쉬우므로, 절반 미만이면 표본이 불충분하다고 보고 실패 처리한다.
+MIN_SUCCESS_RATIO = 0.5
+
 SAMPLES = [
     {
         "name": "typo_labels",
@@ -206,7 +211,7 @@ def report_sample(sample, results):
 
 
 def judge_sample(sample, results):
-    """report_sample이 계산하는 값과 같은 근거로 통과/실패를 가른다.
+    """성공 응답마다 기대 결과를 전부 만족해야 통과한다 — 하나라도 어기면 실패.
 
     PR #90 리뷰 코멘트(sjy0128): main()이 통계만 출력하고 항상 0을 반환해서
     오타가 매번 그대로 나오거나 format_code가 호출마다 달라져도 자동 검사가
@@ -215,35 +220,60 @@ def judge_sample(sample, results):
     ok = [r["fields"] for r in results if r["ok"]]
     reasons = []
 
+    # PR #97 리뷰 [P3]: 성공 호출이 너무 적으면(쿼터 문제로 1번만 통과해도 그
+    # 1번이 정상이면 전체가 통과하던 문제) 표본 부족으로 보고 실패 처리한다.
+    if results and ok and len(ok) / len(results) < MIN_SUCCESS_RATIO:
+        reasons.append(
+            f"성공 호출이 {len(ok)}/{len(results)}건으로 최소 기준"
+            f"({MIN_SUCCESS_RATIO:.0%}) 미만"
+        )
+
     if not ok:
         reasons.append("성공한 호출이 없어 비교할 결과가 없음")
         return False, reasons
 
     for typo, fixed in sample.get("typo_targets", {}).items():
-        # PR #97 재리뷰(sjy0128, [P2]): fixed_count == 0(교정이 한 번도 안 됨)만 보면
-        # 10번 중 1번만 교정되고 9번은 오타 그대로여도 통과해 버린다. "오타가 라벨에
-        # 들어가면 실패" 인수 조건대로, 성공 응답 중 오타 라벨이 하나라도 남으면 실패.
+        # 오타 라벨이 하나라도 남거나, 교정된 라벨이 하나라도 없으면 실패.
+        # 둘 다 봐야 하는 이유(PR #97 재리뷰 [P2]): 오타만 보면 "성명만 반환"처럼
+        # 오타도 교정 라벨도 없는 응답, 또는 다른 교정 라벨만 누락된 응답을 놓친다.
         typo_count = sum(1 for r in ok if any(f.get("label") == typo for f in r))
         if typo_count > 0:
             reasons.append(
                 f"'{typo}' 오타 라벨이 성공 호출 {len(ok)}건 중 {typo_count}건에서 남음"
                 f"(-> '{fixed}'로 교정 안 됨)"
             )
+        fixed_missing_count = sum(
+            1 for r in ok if not any(f.get("label") == fixed for f in r)
+        )
+        if fixed_missing_count > 0:
+            reasons.append(
+                f"교정된 라벨 '{fixed}'가 성공 호출 {len(ok)}건 중"
+                f" {fixed_missing_count}건에서 없음"
+            )
 
     hint = sample.get("conflict_line_hint")
     if hint:
+        missing_count = sum(
+            1 for r in ok if not any(hint in (f.get("label") or "") for f in r)
+        )
+        if missing_count == len(ok):
+            reasons.append(f"'{hint}' 줄이 성공 호출 {len(ok)}건 전부에서 빠짐")
+        elif missing_count > 0:
+            reasons.append(
+                f"'{hint}' 줄이 성공 호출 {len(ok)}건 중 {missing_count}건에서 빠짐"
+            )
+
+        # 빠진 응답은 위에서 이미 잡았으니, 있는 응답들끼리 형식이 같은지만 본다
         combos = set()
         for r in ok:
             matched = [f for f in r if hint in (f.get("label") or "")]
-            combos.add(
-                tuple(sorted((f.get("label"), f.get("format_code")) for f in matched))
-            )
-        # 빈 튜플(matched 없음)도 하나의 조합으로 센다 — 전부 빠지면 {()} 하나뿐이라
-        # 아래 "2가지 이상" 기준에 안 걸리므로 따로 잡는다. 일부만 빠지면 "있음" 조합과
-        # 달라서 자연히 2가지 이상이 된다
-        if combos == {()}:
-            reasons.append(f"'{hint}' 줄이 성공 호출 {len(ok)}건 전부에서 빠짐")
-        elif len(combos) >= 2:
+            if matched:
+                combos.add(
+                    tuple(
+                        sorted((f.get("label"), f.get("format_code")) for f in matched)
+                    )
+                )
+        if len(combos) >= 2:
             reasons.append(
                 f"'{hint}' 줄의 (label, format_code) 조합이 호출마다 달라짐: {sorted(combos)}"
             )
