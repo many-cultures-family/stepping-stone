@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import { startWriting } from './api/priorInfo.js'
 import { AuthProvider } from './auth/AuthContext.jsx'
@@ -9,16 +9,18 @@ import Layout from './components/Layout.jsx'
 import LoginRequired from './components/LoginRequired.jsx'
 import { Container } from './components/ui.jsx'
 import { PRIOR_INFO_KEYS } from './i18n/priorInfo.js'
-import AnswerReviewPage from './pages/AnswerReviewPage.jsx'
-import DraftListPage from './pages/DraftListPage.jsx'
-import FieldCheckPage from './pages/FieldCheckPage.jsx'
 import LandingPage from './pages/LandingPage.jsx'
-import PriorInfoPage from './pages/PriorInfoPage.jsx'
-import UploadPage from './pages/UploadPage.jsx'
-import WritingPage from './pages/WritingPage.jsx'
 import { useAnswerReview } from './hooks/useAnswerReview.js'
 import { usePriorInfo } from './hooks/usePriorInfo.js'
 import { getPendingFile, matchRoute, navigate, usePath } from './router.js'
+
+// 랜딩 말고는 화면별로 따로 받는다. 처음 들어오는 사람이 안 볼 화면까지 받지 않게 해서 첫 화면을 가볍게 한다
+const AnswerReviewPage = lazy(() => import('./pages/AnswerReviewPage.jsx'))
+const DraftListPage = lazy(() => import('./pages/DraftListPage.jsx'))
+const FieldCheckPage = lazy(() => import('./pages/FieldCheckPage.jsx'))
+const PriorInfoPage = lazy(() => import('./pages/PriorInfoPage.jsx'))
+const UploadPage = lazy(() => import('./pages/UploadPage.jsx'))
+const WritingPage = lazy(() => import('./pages/WritingPage.jsx'))
 
 // LOGIN-API.md 항목 2 실패 응답은 /?login_error=<코드>로 돌아온다. 문구 표는 auth/loginErrors.js 에 있다.
 // /  랜딩 · /upload  서류 올리기(US-01) · /drafts  내 작성 목록(F-08, US-06·US-07) · /drafts/:id/fields  입력 항목 확인(F-02, US-02·US-03)
@@ -49,53 +51,56 @@ function AppContent() {
           </Alert>
         </Container>
       )}
-      {route.name === 'landing' && <LandingPage />}
-      {/* 업로드는 로그인이 필요하다. 별도 로그인 화면 없이 LoginRequired 블록을 재사용한다. */}
-      {route.name === 'upload' && status === 'authenticated' && <UploadPage key="new" />}
-      {route.name === 'reupload' && status === 'authenticated' && (
-        <UploadPage key={`reupload-${route.params.draftId}`} replaceDraftId={route.params.draftId} />
-      )}
-      {(route.name === 'upload' || route.name === 'reupload') && status === 'anonymous' && (
-        <Container sx={{ py: 6 }}>
-          <LoginRequired message="로그인한 뒤 문서를 올릴 수 있어요." />
-        </Container>
-      )}
-      {route.name === 'drafts' && <DraftListPage />}
-      {route.name === 'fields' && (
-        <FieldCheckPage
-          key={route.params.draftId}
-          draftId={route.params.draftId}
-          file={getPendingFile(route.params.draftId)}
-          onDone={() => navigate('/drafts')}
-          onNext={() => navigate(`/drafts/${route.params.draftId}/prior-info`)}
-          onReupload={() => navigate('/upload')}
-        />
-      )}
-      {/* F-04 가상 작성 (VIRTUAL-FORM-API.md 항목 1). 원본 위에 입력칸을 겹쳐 그린다 */}
-      {route.name === 'writing' && status === 'authenticated' && <WritingPage key={route.params.draftId} draftId={route.params.draftId} />}
-      {route.name === 'writing' && status === 'anonymous' && (
-        <Container sx={{ py: 6 }}>
-          <LoginRequired />
-        </Container>
-      )}
-      {/* F-03 사전 정보: 서버에 저장하지 않고 브라우저에 둔다(api/priorInfo.js) */}
-      {route.name === 'prior-info' && status === 'authenticated' && (
-        <PriorInfoRoute key={route.params.draftId ?? 'manage'} draftId={route.params.draftId} language={user?.language} />
-      )}
-      {route.name === 'prior-info' && status === 'anonymous' && (
-        <Container sx={{ py: 6 }}>
-          <LoginRequired />
-        </Container>
-      )}
-      {/* F-06 답변 검토 + F-07 개인정보 감지. 목·실서버 모두 연다 (api/review.js) */}
-      {route.name === 'review' && status === 'authenticated' && (
-        <AnswerReviewRoute key={route.params.draftId} draftId={route.params.draftId} />
-      )}
-      {route.name === 'review' && status === 'anonymous' && (
-        <Container sx={{ py: 6 }}>
-          <LoginRequired />
-        </Container>
-      )}
+      {/* 화면 파일을 받는 동안 도는 표시. 오류 알림은 바깥에 둬서 받는 중에도 보이게 한다 */}
+      <Suspense fallback={<Loading />}>
+        {route.name === 'landing' && <LandingPage />}
+        {/* 업로드는 로그인이 필요하다. 별도 로그인 화면 없이 LoginRequired 블록을 재사용한다. */}
+        {route.name === 'upload' && status === 'authenticated' && <UploadPage key="new" />}
+        {route.name === 'reupload' && status === 'authenticated' && (
+          <UploadPage key={`reupload-${route.params.draftId}`} replaceDraftId={route.params.draftId} />
+        )}
+        {(route.name === 'upload' || route.name === 'reupload') && status === 'anonymous' && (
+          <Container sx={{ py: 6 }}>
+            <LoginRequired message="로그인한 뒤 문서를 올릴 수 있어요." />
+          </Container>
+        )}
+        {route.name === 'drafts' && <DraftListPage />}
+        {route.name === 'fields' && (
+          <FieldCheckPage
+            key={route.params.draftId}
+            draftId={route.params.draftId}
+            file={getPendingFile(route.params.draftId)}
+            onDone={() => navigate('/drafts')}
+            onNext={() => navigate(`/drafts/${route.params.draftId}/prior-info`)}
+            onReupload={() => navigate('/upload')}
+          />
+        )}
+        {/* F-04 가상 작성 (VIRTUAL-FORM-API.md 항목 1). 원본 위에 입력칸을 겹쳐 그린다 */}
+        {route.name === 'writing' && status === 'authenticated' && <WritingPage key={route.params.draftId} draftId={route.params.draftId} />}
+        {route.name === 'writing' && status === 'anonymous' && (
+          <Container sx={{ py: 6 }}>
+            <LoginRequired />
+          </Container>
+        )}
+        {/* F-03 사전 정보: 서버에 저장하지 않고 브라우저에 둔다(api/priorInfo.js) */}
+        {route.name === 'prior-info' && status === 'authenticated' && (
+          <PriorInfoRoute key={route.params.draftId ?? 'manage'} draftId={route.params.draftId} language={user?.language} />
+        )}
+        {route.name === 'prior-info' && status === 'anonymous' && (
+          <Container sx={{ py: 6 }}>
+            <LoginRequired />
+          </Container>
+        )}
+        {/* F-06 답변 검토 + F-07 개인정보 감지. 목·실서버 모두 연다 (api/review.js) */}
+        {route.name === 'review' && status === 'authenticated' && (
+          <AnswerReviewRoute key={route.params.draftId} draftId={route.params.draftId} />
+        )}
+        {route.name === 'review' && status === 'anonymous' && (
+          <Container sx={{ py: 6 }}>
+            <LoginRequired />
+          </Container>
+        )}
+      </Suspense>
     </Layout>
   )
 }
