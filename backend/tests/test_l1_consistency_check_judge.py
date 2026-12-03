@@ -1,8 +1,23 @@
 # PR #90 리뷰 코멘트(sjy0128): l1_consistency_check.py의 main()이 통계만 출력하고
 # 항상 0을 반환해서, 오타가 매번 그대로 나오거나 format_code가 호출마다 달라져도
 # 자동 검사가 성공으로 끝났다. judge_sample을 고정 응답으로 테스트해 판정 로직을 고정한다.
-# 네트워크 호출은 하지 않는다.
+# main()을 거치는 테스트만 _call_gemini를 monkeypatch한다 — 그 외엔 네트워크 호출 없음.
+import json
+
+from app import llm
+from scripts import l1_consistency_check as script
 from scripts.l1_consistency_check import SAMPLES, judge_sample
+
+FIXED_TYPO_FIELDS = [
+    {"label": "생년월일", "format_code": "date"},
+    {"label": "이메일", "format_code": "email"},
+    {"label": "접수번호", "format_code": "short_text"},
+]
+RAW_TYPO_FIELDS = [
+    {"label": "생년원일", "format_code": "date"},
+    {"label": "이데일", "format_code": "email"},
+    {"label": "점수번호", "format_code": "short_text"},
+]
 
 
 def _sample(name):
@@ -11,6 +26,16 @@ def _sample(name):
 
 def _ok(fields):
     return {"ok": True, "fields": fields, "timings": []}
+
+
+def _call_gemini_sequence(responses):
+    """fake _call_gemini — 호출할 때마다 responses를 순서대로 하나씩 돌려준다."""
+    iterator = iter(responses)
+
+    def _call(prompt, schema=None):
+        return json.dumps(next(iterator))
+
+    return _call
 
 
 def test_judge_sample_fails_when_typo_label_never_fixed():
@@ -106,6 +131,74 @@ def test_judge_sample_fails_when_protect_labels_all_renamed():
     assert len(reasons) == len(sample["protect_labels"])
     for label in sample["protect_labels"]:
         assert any(label in reason for reason in reasons)
+
+
+def test_judge_sample_fails_when_only_first_of_ten_calls_is_fixed():
+    # PR #97 재리뷰(sjy0128, [P2]): fixed_count == 0만 보면 10번 중 1번만 교정되고
+    # 나머지 9번은 오타 그대로여도 통과했다. 오타 라벨이 하나라도 남으면 실패해야 한다.
+    sample = _sample("typo_labels")
+    results = [_ok(FIXED_TYPO_FIELDS)] + [_ok(RAW_TYPO_FIELDS) for _ in range(9)]
+
+    passed, reasons = judge_sample(sample, results)
+
+    assert passed is False
+    assert any("생년원일" in reason for reason in reasons)
+    assert any("이데일" in reason for reason in reasons)
+    assert any("점수번호" in reason for reason in reasons)
+
+
+def test_judge_sample_fails_when_only_one_of_ten_calls_has_typo():
+    sample = _sample("typo_labels")
+    results = [_ok(FIXED_TYPO_FIELDS) for _ in range(9)] + [_ok(RAW_TYPO_FIELDS)]
+
+    passed, reasons = judge_sample(sample, results)
+
+    assert passed is False
+    assert any("점수번호" in reason for reason in reasons)
+
+
+def test_judge_sample_fails_when_protect_label_changed_in_one_of_ten_calls():
+    sample = _sample("rare_real_label")
+    kept = [
+        {"label": "출신국가", "format_code": "short_text"},
+        {"label": "배우자 유무", "format_code": "choice"},
+        {"label": "통번역 지원 필요 여부", "format_code": "choice"},
+    ]
+    renamed = [
+        {"label": "국적", "format_code": "short_text"},
+        {"label": "배우자 유무", "format_code": "choice"},
+        {"label": "통번역 지원 필요 여부", "format_code": "choice"},
+    ]
+    results = [_ok(kept) for _ in range(9)] + [_ok(renamed)]
+
+    passed, reasons = judge_sample(sample, results)
+
+    assert passed is False
+    assert any("출신국가" in reason for reason in reasons)
+
+
+def test_main_typo_labels_returns_nonzero_when_only_first_call_is_fixed(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
+    responses = [FIXED_TYPO_FIELDS] + [RAW_TYPO_FIELDS] * 9
+    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+
+    exit_code = script.main(["--samples", "typo_labels"])
+
+    assert exit_code != 0
+
+
+def test_main_typo_labels_returns_zero_when_all_calls_are_fixed(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
+    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
+    responses = [FIXED_TYPO_FIELDS] * 10
+    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+
+    exit_code = script.main(["--samples", "typo_labels"])
+
+    assert exit_code == 0
 
 
 def test_judge_sample_passes_when_typos_fixed_and_format_code_stable():

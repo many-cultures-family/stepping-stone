@@ -220,10 +220,14 @@ def judge_sample(sample, results):
         return False, reasons
 
     for typo, fixed in sample.get("typo_targets", {}).items():
-        fixed_count = sum(1 for r in ok if any(f.get("label") == fixed for f in r))
-        if fixed_count == 0:
+        # PR #97 재리뷰(sjy0128, [P2]): fixed_count == 0(교정이 한 번도 안 됨)만 보면
+        # 10번 중 1번만 교정되고 9번은 오타 그대로여도 통과해 버린다. "오타가 라벨에
+        # 들어가면 실패" 인수 조건대로, 성공 응답 중 오타 라벨이 하나라도 남으면 실패.
+        typo_count = sum(1 for r in ok if any(f.get("label") == typo for f in r))
+        if typo_count > 0:
             reasons.append(
-                f"'{typo}' -> '{fixed}' 교정이 성공 호출 {len(ok)}건 중 한 번도 안 됨"
+                f"'{typo}' 오타 라벨이 성공 호출 {len(ok)}건 중 {typo_count}건에서 남음"
+                f"(-> '{fixed}'로 교정 안 됨)"
             )
 
     hint = sample.get("conflict_line_hint")
@@ -245,11 +249,14 @@ def judge_sample(sample, results):
             )
 
     for label in sample.get("protect_labels", []):
-        kept_count = sum(1 for r in ok if any(f.get("label") == label for f in r))
-        if kept_count == 0:
+        # 오타 판정과 같은 기준: 성공 응답 중 하나라도 원래 이름으로 안 나오면 실패
+        missing_count = sum(
+            1 for r in ok if not any(f.get("label") == label for f in r)
+        )
+        if missing_count > 0:
             reasons.append(
-                f"'{label}' 라벨이 성공 호출 {len(ok)}건 중 한 번도 원래 이름으로 안 나타남"
-                "(과잉교정 또는 누락 의심)"
+                f"'{label}' 라벨이 성공 호출 {len(ok)}건 중 {missing_count}건에서"
+                " 원래 이름으로 안 나타남(과잉교정 또는 누락 의심)"
             )
 
     return not reasons, reasons
