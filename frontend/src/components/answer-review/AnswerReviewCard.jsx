@@ -10,7 +10,8 @@ import SuggestionCard from './SuggestionCard.jsx'
 const INTENT_KINDS = ['질문 의도']
 
 // 서술형 답변 1개 + 그 답변에 대한 검토 제안 목록 (F-06)
-// answer: { id(field_answer id), label, guide, value }
+// answer: { id(form_field id), label, guide, value, required }
+//   required 가 false 인 선택 칸은 비워 둬도 된다. 비워 두면 AI 검토를 하지 않는다 (선택 서술형 칸 결정 2절)
 // suggestions: 이 답변에 대한 review_suggestion 배열
 // reviewed: 검토 결과를 받았는지. 받기 전에는 제안 영역을 그리지 않는다
 // detections: 이 답변에서 감지돼 결정이 끝난 개인정보 (F-07). '검토 제외'·'유지'만 남아 있다('삭제'는 답변에서 지워짐)
@@ -24,6 +25,8 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, stale 
   const intents = suggestions.filter((s) => INTENT_KINDS.includes(s.kind))
   const pendingCount = suggestions.filter((s) => s.decision === '미결정').length
   const empty = !answer.value?.trim()
+  // 비워 두면 검토를 막는 칸인지. 선택 칸(required false)은 비워 둬도 된다
+  const missing = empty && answer.required !== false
 
   const decideAll = (decision) => suggestions.forEach((s) => onDecide(s.id, decision))
 
@@ -53,7 +56,7 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, stale 
       )}
 
       {/* 내가 쓴 답변 (AI 제안으로 자동으로 바뀌지 않는다, R6. 사용자가 직접 고칠 수만 있다) */}
-      <Box sx={{ mt: 2.5, p: 2, ...squircle(radius.tile), bgcolor: ds.white, border: `1px solid ${empty && !editing ? ds.red : ds.line}` }}>
+      <Box sx={{ mt: 2.5, p: 2, ...squircle(radius.tile), bgcolor: ds.white, border: `1px solid ${missing && !editing ? ds.red : ds.line}` }}>
         <Stack direction="row" sx={{ alignItems: 'center', mb: 0.75, minHeight: 28 }}>
           <Typography sx={{ fontSize: 12, fontWeight: 700, color: ds.muted, flexGrow: 1 }}>내가 쓴 답변</Typography>
           {onEdit && !editing && (
@@ -88,8 +91,10 @@ export default function AnswerReviewCard({ answer, suggestions, reviewed, stale 
               </Button>
             </Stack>
           </>
-        ) : empty ? (
+        ) : missing ? (
           <Typography sx={{ color: ds.red }}>아직 답변을 쓰지 않았어요. '답변 고치기'로 답변을 써야 검토를 받을 수 있어요.</Typography>
+        ) : empty ? (
+          <Typography sx={{ color: ds.text2 }}>비워 둔 선택 칸이에요. 비워 두면 AI가 검토하지 않아요. 쓰고 싶으면 '답변 고치기'로 써 주세요.</Typography>
         ) : (
           <AnswerText value={answer.value} detections={detections} />
         )}

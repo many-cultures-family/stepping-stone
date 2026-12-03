@@ -11,6 +11,7 @@
 //   토큰 ↔ 원래 값 대응표는 이 훅의 메모리에만 두고, 받은 제안 속 토큰을 원래 값으로 되돌려 보여 준다
 // - 서버는 제안 위치·id 를 주지 않는다. 제안은 칸에만 붙고, id 는 화면이 만든다
 // - 작성 건마다 5번까지 받을 수 있다. 서버가 남은 횟수를 주지 않으므로 409 REVIEW_LIMIT_EXCEEDED 를 받으면 그때 막는다
+//   모두 빈 선택 칸이면 서버가 횟수를 세지 않고 끝내므로, 그때는 화면이 다시 요청을 허용한다 (utils/reviewRequest.js)
 // - 제안 반영 여부는 서버에 저장하지 않는다. 화면(AnswerReviewPage)이 들고 있다가 완성하기 때 미결정 수만 보낸다
 // 검토 중 답변 고치기: 답변은 브라우저 값이라 서버는 고친 줄 모른다(reviewed_at 은 그대로). 그래서 브라우저가 막는다.
 // - 마지막으로 검토를 받은 답변(reviewedValues)과 지금 답변이 하나라도 다르면 stale. 제안은 예전 답변 기준이 되므로
@@ -31,10 +32,23 @@ import { countWritingConditions } from '../utils/writingConditions.js'
 
 const undecided = (detections) => detections.filter((d) => !d.decision)
 
-/** 서버 칸 목록 + 브라우저 보관 답변 → [{ id, label, guide, value }] */
-function withSavedValues(fields, draftId) {
+/**
+ * 서버 칸 목록 + 브라우저 보관 답변 + 가상 작성 칸 정보 → [{ id, label, guide, value, required }]
+ * required: 선택 서술형 칸 결정(AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절)에 쓴다.
+ *   검토 칸 목록(GET /review)에는 required 가 없어 가상 작성 칸 정보(GET /form, field_id 가 같은 form_field id)에서 읽는다.
+ *   required 가 null(서버 값이 비어 있음)인 칸을 어떻게 볼지는 아직 정하지 않았다. 정해질 때까지 필수로 본다
+ *   (선택으로 보면 서버가 필수로 볼 때 400 ANSWER_EMPTY 로 막힌다. 필수로 보면 화면이 먼저 안내한다)
+ */
+function withSavedValues(fields, draftId, formFields = []) {
   const values = loadDraftInput(draftId)?.values ?? {}
-  return fields.map((f) => ({ id: f.id, label: f.label, guide: f.guide, value: values[String(f.id)] ?? '' }))
+  const optional = new Set(formFields.filter((f) => f.required === false).map((f) => f.field_id))
+  return fields.map((f) => ({
+    id: f.id,
+    label: f.label,
+    guide: f.guide,
+    value: values[String(f.id)] ?? '',
+    required: !optional.has(f.id),
+  }))
 }
 
 /** 답변 하나를 가상 작성 입력값(브라우저 보관소)에 합쳐 저장한다. 확인 기록(acks)은 그대로 둔다 */
@@ -75,6 +89,7 @@ export function useAnswerReview(draftId) {
   const [errorFieldIds, setErrorFieldIds] = useState([])
   const [loaded, setLoaded] = useState(false)
   // 이 작성 건의 검토 횟수(5번)를 다 썼는지. 서버가 409 REVIEW_LIMIT_EXCEEDED 를 줄 때만 안다
+  // 답변을 지워도 풀지 않는다. 다시 쓰면 또 막혀야 하므로, 빈 선택 칸 예외는 화면 조건(canRequestReview)에서 본다
   const [limitReached, setLimitReached] = useState(false)
   // 마지막으로 검토를 받은(서버가 제안을 준) 답변 { [id]: value }. 검토 전에는 null
   const [reviewedValues, setReviewedValues] = useState(null)
@@ -101,7 +116,7 @@ export function useAnswerReview(draftId) {
         rules.current = compileRules(privacy.rules)
         const saved = loadDraftInput(draftId)
         setWriting({ fields: form.fields ?? [], values: saved?.values ?? {}, acks: saved?.acks ?? {}, prior: prior ?? {}, rules: priorRules })
-        setAnswers(withSavedValues(data.fields ?? [], draftId))
+        setAnswers(withSavedValues(data.fields ?? [], draftId, form.fields ?? []))
         setLoaded(true)
       })
       .catch((e) => {
