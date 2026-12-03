@@ -21,7 +21,7 @@ const ERROR_TEXT = {
   FIELD_NOT_FOUND: '서술형 칸 목록이 바뀌었어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   INVALID_REVIEW_REQUEST: '검토 요청을 보내지 못했어요. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   PII_REMAINING: '가리지 않은 개인정보가 남아 있어 AI 검토를 보내지 않았어요. 아래 칸의 답변에서 번호·주소 같은 개인정보를 지운 뒤 다시 시도해 주세요.',
-  ANSWER_EMPTY: '비어 있는 필수 답변이 있어요. 답변을 먼저 써 주세요.',
+  ANSWER_EMPTY: '비어 있는 답변이 있어요. 작성 화면에서 답변을 먼저 써 주세요.',
   PRIVACY_UNDECIDED: '개인정보를 어떻게 할지 먼저 정해야 AI 검토를 받을 수 있어요.',
   NETWORK_ERROR: '서버 연결 실패. 잠시 후 다시 시도해 주세요.',
 }
@@ -36,8 +36,7 @@ const errorText = (code) => ERROR_TEXT[code] ?? '문제가 생겼어요. 다시 
 // - PageHero 의 단계 표시는 step={null} 로 숨긴다. Stepper 는 3단계(서류 올리기·입력 항목 확인·사전 정보 입력)뿐이라
 //   4번째를 가리킬 수 없고, 전체 단계 구성이 정해질 때까지 '○단계' 문구도 쓰지 않는다.
 // - 데이터 모양
-//   answers:     [{ id(form_field id), label(칸 제목), guide(안내 문구), value(사용자 답변, 브라우저 보관 값),
-//                   required(false 면 선택 칸: 비워 둬도 검토를 받을 수 있고, 빈 칸은 서버가 L3 에서 뺀다) }]
+//   answers:     [{ id(form_field id), label(칸 제목), guide(안내 문구), value(사용자 답변, 브라우저 보관 값) }]
 //   suggestions: [{ id(화면이 만든 것), form_field_id, kind(맞춤법·문법·질문 의도·보충), suggested_text, explanation, decision }]
 //     서버는 제안 위치를 주지 않는다. 제안은 칸 단위로만 붙는다
 // - limitReached: 작성 건마다 AI 검토는 5번까지다(서버가 센다). 서버가 409 REVIEW_LIMIT_EXCEEDED 를 주면 검토 요청 버튼을 끈다
@@ -91,14 +90,10 @@ export default function AnswerReviewPage({
   )
   const reviewed = reviewStatus === 'done'
   const pendingCount = reviewed ? decided.filter((s) => s.decision === '미결정').length : 0
-  // 선택 서술형 칸 결정(AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절):
-  // 빈 필수 칸이 있으면 검토를 받을 수 없다(서버 400 ANSWER_EMPTY). 빈 선택 칸은 막지 않는다.
-  // 요청은 지금처럼 모든 서술형 칸을 보내고, 서버가 빈 선택 칸만 L3 에서 뺀다
-  const isEmpty = (a) => !a.value?.trim()
-  const emptyRequired = answers.filter((a) => a.required !== false && isEmpty(a))
-  const skippedOptional = answers.filter((a) => a.required === false && isEmpty(a))
+  const emptyAnswers = answers.filter((a) => !a.value?.trim())
+  // 서술형 답변을 비워 두면 검토를 거절한다 (US-05 인수 조건)
   const busy = ['checking', 'privacy', 'loading'].includes(reviewStatus)
-  const canRequest = Boolean(onRequestReview) && answers.length > 0 && emptyRequired.length === 0 && !busy && !limitReached
+  const canRequest = Boolean(onRequestReview) && answers.length > 0 && emptyAnswers.length === 0 && !busy && !limitReached
   const writingLeft = writingCounts ? writingCounts.remaining_required + writingCounts.unacknowledged_mismatches : null
   const canFinish = reviewed && !stale && pendingCount === 0 && writingLeft === 0 && Boolean(onFinish)
 
@@ -164,8 +159,7 @@ export default function AnswerReviewPage({
             <ReviewPanel
               reviewStatus={reviewStatus}
               answerCount={answers.length}
-              emptyCount={emptyRequired.length}
-              skippedCount={skippedOptional.length}
+              emptyCount={emptyAnswers.length}
               suggestionCount={decided.length}
               pendingCount={pendingCount}
               canRequest={canRequest}
@@ -198,7 +192,7 @@ export default function AnswerReviewPage({
 }
 
 // 오른쪽(모바일은 아래) 요약: 검토 요청 → 남은 결정 수 → 검토 마치기
-function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, suggestionCount, pendingCount, canRequest, canFinish, limitReached, stale, writingCounts, finishing, onRequest, onFinish, onBack }) {
+function ReviewPanel({ reviewStatus, answerCount, emptyCount, suggestionCount, pendingCount, canRequest, canFinish, limitReached, stale, writingCounts, finishing, onRequest, onFinish, onBack }) {
   const loading = reviewStatus === 'loading' || reviewStatus === 'checking'
   const reviewed = reviewStatus === 'done'
 
@@ -237,11 +231,7 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, 
         <WritingConditions counts={writingCounts} />
 
         {emptyCount > 0 && (
-          <Alert severity="warning">답변이 비어 있는 필수 칸이 {emptyCount}개 있어요. 답변을 먼저 써야 검토를 받을 수 있어요.</Alert>
-        )}
-        {/* 빈 선택 칸 안내 (결정 문서 2절, 문구는 미정이라 이 PR 에서 제안) */}
-        {skippedCount > 0 && (
-          <Alert severity="info">비워 둔 선택 칸 {skippedCount}개는 AI가 검토하지 않아요. 비워 둔 채로 마칠 수 있어요.</Alert>
+          <Alert severity="warning">답변이 비어 있는 칸이 {emptyCount}개 있어요. 답변을 먼저 써야 검토를 받을 수 있어요.</Alert>
         )}
 
         {!reviewed && (
