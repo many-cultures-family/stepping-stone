@@ -1,4 +1,4 @@
-# 작성 건 API (docs/API.md 항목 1, US-01 #1 / DRAFT-STATUS-API.md F-08). 로그인 필요
+# 작성 건 API (DOC-UPLOAD-API.md 항목 1, US-01 #1 / DRAFT-STATUS-API.md F-08). 로그인 필요
 import io
 import logging
 import os
@@ -101,7 +101,7 @@ async def create_draft(
     finally:
         conn.close()
 
-    # file_path는 응답에 넣지 않는다 (API.md 공통 규칙)
+    # file_path는 응답에 넣지 않는다 (DOC-UPLOAD-API.md 공통 규칙)
     return {
         "draft": {"id": draft_id, "status": status, "step": step},
         "document": {"mime_type": mime_type, "page_count": page_count},

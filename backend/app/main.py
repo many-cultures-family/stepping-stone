@@ -72,7 +72,7 @@ app.include_router(prior_info_rules.router)
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
     # POST /api/drafts에 file을 파일이 아닌 글자로 보내면 기본 422 대신
-    # API.md 오류 형식의 400 FILE_REQUIRED로 돌려준다
+    # DOC-UPLOAD-API.md 오류 형식의 400 FILE_REQUIRED로 돌려준다
     if request.url.path == "/api/drafts" and any(
         tuple(e["loc"]) == ("body", "file") for e in exc.errors()
     ):
