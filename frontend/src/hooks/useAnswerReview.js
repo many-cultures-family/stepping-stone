@@ -11,6 +11,7 @@
 //   토큰 ↔ 원래 값 대응표는 이 훅의 메모리에만 두고, 받은 제안 속 토큰을 원래 값으로 되돌려 보여 준다
 // - 서버는 제안 위치·id 를 주지 않는다. 제안은 칸에만 붙고, id 는 화면이 만든다
 // - 작성 건마다 5번까지 받을 수 있다. 서버가 남은 횟수를 주지 않으므로 409 REVIEW_LIMIT_EXCEEDED 를 받으면 그때 막는다
+//   모두 빈 선택 칸이면 서버가 횟수를 세지 않고 끝내므로, 그때는 화면이 다시 요청을 허용한다 (utils/reviewRequest.js)
 // - 제안 반영 여부는 서버에 저장하지 않는다. 화면(AnswerReviewPage)이 들고 있다가 완성하기 때 미결정 수만 보낸다
 // 검토 중 답변 고치기: 답변은 브라우저 값이라 서버는 고친 줄 모른다(reviewed_at 은 그대로). 그래서 브라우저가 막는다.
 // - 마지막으로 검토를 받은 답변(reviewedValues)과 지금 답변이 하나라도 다르면 stale. 제안은 예전 답변 기준이 되므로
@@ -88,6 +89,7 @@ export function useAnswerReview(draftId) {
   const [errorFieldIds, setErrorFieldIds] = useState([])
   const [loaded, setLoaded] = useState(false)
   // 이 작성 건의 검토 횟수(5번)를 다 썼는지. 서버가 409 REVIEW_LIMIT_EXCEEDED 를 줄 때만 안다
+  // 답변을 지워도 풀지 않는다. 다시 쓰면 또 막혀야 하므로, 빈 선택 칸 예외는 화면 조건(canRequestReview)에서 본다
   const [limitReached, setLimitReached] = useState(false)
   // 마지막으로 검토를 받은(서버가 제안을 준) 답변 { [id]: value }. 검토 전에는 null
   const [reviewedValues, setReviewedValues] = useState(null)

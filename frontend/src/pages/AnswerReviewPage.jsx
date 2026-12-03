@@ -6,6 +6,7 @@ import { SparkleIcon } from '../components/icons.jsx'
 import PageHero from '../components/PageHero.jsx'
 import { Container } from '../components/ui.jsx'
 import { ds, radius, squircle } from '../theme.js'
+import { canRequestReview, emptyRequiredAnswers, onlyEmptyOptional, skippedOptionalAnswers } from '../utils/reviewRequest.js'
 
 // 오류 코드 → 문구 (DESIGN.md "오류" 상태, REVIEW-PRIVACY-API.md 항목 2·3·5 실패 응답)
 const ERROR_TEXT = {
@@ -41,6 +42,7 @@ const errorText = (code) => ERROR_TEXT[code] ?? '문제가 생겼어요. 다시 
 //   suggestions: [{ id(화면이 만든 것), form_field_id, kind(맞춤법·문법·질문 의도·보충), suggested_text, explanation, decision }]
 //     서버는 제안 위치를 주지 않는다. 제안은 칸 단위로만 붙는다
 // - limitReached: 작성 건마다 AI 검토는 5번까지다(서버가 센다). 서버가 409 REVIEW_LIMIT_EXCEEDED 를 주면 검토 요청 버튼을 끈다
+//   단, 서술형 답변이 모두 빈 선택 칸이면 서버가 L3·횟수 없이 끝내므로(한도 검사보다 먼저) 버튼을 다시 켠다
 // - reviewStatus: 'idle'(검토 요청 전) · 'checking'(개인정보 감지 중) · 'privacy'(개인정보 결정 기다림) · 'loading'(AI 검토 중) · 'done' · 'error'
 // - F-07(R7): 'AI 검토 받기'를 누르면 먼저 개인정보를 감지한다. 감지된 것이 있으면 PrivacyDecisionDialog 로
 //   사용자가 하나씩 정하고, 모두 정해야 AI 검토를 요청한다. 순서는 hooks/useAnswerReview.js 가 지킨다.
@@ -94,11 +96,11 @@ export default function AnswerReviewPage({
   // 선택 서술형 칸 결정(AI-plan docs/decisions/l1-direction-and-optional-long-text.md 2절):
   // 빈 필수 칸이 있으면 검토를 받을 수 없다(서버 400 ANSWER_EMPTY). 빈 선택 칸은 막지 않는다.
   // 요청은 지금처럼 모든 서술형 칸을 보내고, 서버가 빈 선택 칸만 L3 에서 뺀다
-  const isEmpty = (a) => !a.value?.trim()
-  const emptyRequired = answers.filter((a) => a.required !== false && isEmpty(a))
-  const skippedOptional = answers.filter((a) => a.required === false && isEmpty(a))
+  // 한도(409)를 다 썼어도 모두 빈 선택 칸이면 서버가 횟수 없이 끝내므로 버튼을 켠다 (utils/reviewRequest.js)
+  const emptyRequired = emptyRequiredAnswers(answers)
+  const skippedOptional = skippedOptionalAnswers(answers)
   const busy = ['checking', 'privacy', 'loading'].includes(reviewStatus)
-  const canRequest = Boolean(onRequestReview) && answers.length > 0 && emptyRequired.length === 0 && !busy && !limitReached
+  const canRequest = canRequestReview({ answers, busy, limitReached, hasHandler: Boolean(onRequestReview) })
   const writingLeft = writingCounts ? writingCounts.remaining_required + writingCounts.unacknowledged_mismatches : null
   const canFinish = reviewed && !stale && pendingCount === 0 && writingLeft === 0 && Boolean(onFinish)
 
@@ -171,6 +173,7 @@ export default function AnswerReviewPage({
               canRequest={canRequest}
               canFinish={canFinish}
               limitReached={limitReached}
+              limitBypass={limitReached && onlyEmptyOptional(answers)}
               stale={stale}
               writingCounts={writingCounts}
               finishing={finishing}
@@ -198,7 +201,7 @@ export default function AnswerReviewPage({
 }
 
 // 오른쪽(모바일은 아래) 요약: 검토 요청 → 남은 결정 수 → 검토 마치기
-function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, suggestionCount, pendingCount, canRequest, canFinish, limitReached, stale, writingCounts, finishing, onRequest, onFinish, onBack }) {
+function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, suggestionCount, pendingCount, canRequest, canFinish, limitReached, limitBypass = false, stale, writingCounts, finishing, onRequest, onFinish, onBack }) {
   const loading = reviewStatus === 'loading' || reviewStatus === 'checking'
   const reviewed = reviewStatus === 'done'
 
@@ -261,8 +264,10 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, 
           </Typography>
         )}
         {/* 작성 건마다 AI 검토 횟수가 정해져 있다 (서버가 세고, 남은 횟수는 주지 않는다) */}
-        <Typography sx={{ fontSize: 13, color: limitReached ? ds.red : ds.text2 }} aria-live="polite">
-          {limitReached
+        <Typography sx={{ fontSize: 13, color: limitReached && !limitBypass ? ds.red : ds.text2 }} aria-live="polite">
+          {limitBypass
+            ? '비워 둔 선택 칸만 남아 검토 횟수를 쓰지 않고 검토를 마칠 수 있어요.'
+            : limitReached
             ? `AI 검토를 ${REVIEW_LIMIT}번 모두 받았어요. 더 받을 수 없어요.`
             : `AI 검토는 한 작성 건에 ${REVIEW_LIMIT}번까지 받을 수 있어요.`}
         </Typography>
