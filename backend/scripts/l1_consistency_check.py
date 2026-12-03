@@ -234,9 +234,22 @@ def judge_sample(sample, results):
             combos.add(
                 tuple(sorted((f.get("label"), f.get("format_code")) for f in matched))
             )
-        if len(combos) >= 2:
+        # 빈 튜플(matched 없음)도 하나의 조합으로 센다 — 전부 빠지면 {()} 하나뿐이라
+        # 아래 "2가지 이상" 기준에 안 걸리므로 따로 잡는다. 일부만 빠지면 "있음" 조합과
+        # 달라서 자연히 2가지 이상이 된다
+        if combos == {()}:
+            reasons.append(f"'{hint}' 줄이 성공 호출 {len(ok)}건 전부에서 빠짐")
+        elif len(combos) >= 2:
             reasons.append(
                 f"'{hint}' 줄의 (label, format_code) 조합이 호출마다 달라짐: {sorted(combos)}"
+            )
+
+    for label in sample.get("protect_labels", []):
+        kept_count = sum(1 for r in ok if any(f.get("label") == label for f in r))
+        if kept_count == 0:
+            reasons.append(
+                f"'{label}' 라벨이 성공 호출 {len(ok)}건 중 한 번도 원래 이름으로 안 나타남"
+                "(과잉교정 또는 누락 의심)"
             )
 
     return not reasons, reasons
