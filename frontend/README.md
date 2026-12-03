@@ -26,7 +26,7 @@ React(Vite) + MUI, JavaScript. 기술 스택 근거는 [AI-service 레포의 STA
 | 서버 연결 | Vite proxy 사용. `/api` 요청을 `http://localhost:8080`으로 넘긴다 |
 | 린트 | Vite 템플릿 기본 ESLint만 그대로 사용 |
 | 포맷 | Prettier는 구성하지 않는다 |
-| 화면 테스트 | Vitest + Testing Library (jsdom). `npm test`로 실행. 테스트 파일은 대상 옆에 `*.test.js(x)`로 둔다 |
+| 화면 테스트 | 서버는 지금 넣고, 화면 테스트는 나중에 추가한다 |
 | `.gitignore` | Vite 템플릿 기본 그대로 둔다 |
 | Python venv 위치 | 백엔드 폴더 루트 (서버 담당) |
 | 서버 린트·포맷 | ruff 하나로 둘 다 (서버 담당) |
