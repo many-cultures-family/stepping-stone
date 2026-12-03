@@ -70,7 +70,25 @@ def compute_errors(fields, allowed_format_codes):
             errors.append({"field_id": field["id"], "code": "FORMAT_CODE_INVALID"})
         elif field["required"] is None:
             errors.append({"field_id": field["id"], "code": "REQUIRED_MISSING"})
+        # L1 응답에 label·bbox가 빠져도 _validate_field_shape는 통과시키고(있으면 타입만 본다)
+        # 빈 문자열·빈 객체로 저장된다. 이름 없는 칸, 문서 위 자리를 모르는 칸은 사용자가
+        # 원본과 나란히 확인할 수 없으므로(R2) 오류로 표시해 재분석으로 고치게 한다 (t67)
+        elif not (field["label"] or "").strip():
+            errors.append({"field_id": field["id"], "code": "LABEL_MISSING"})
+        elif not _has_bbox(field["bbox"]):
+            errors.append({"field_id": field["id"], "code": "BBOX_MISSING"})
     return errors
+
+
+BBOX_KEYS = ("page", "x", "y", "w", "h")
+
+
+def _has_bbox(bbox):
+    """L1 응답 스키마(app/llm.py)의 bbox 모양: page·x·y·w·h가 모두 숫자"""
+    return isinstance(bbox, dict) and all(
+        isinstance(bbox.get(key), (int, float)) and not isinstance(bbox.get(key), bool)
+        for key in BBOX_KEYS
+    )
 
 
 def _fetch_fields(conn, draft_id):
