@@ -17,7 +17,7 @@ import { REJECT_HINT, rejectText } from '../utils/rejectReason.js'
 const ALLOWED_TYPES = ['application/pdf', 'image/png', 'image/jpeg']
 const ALLOWED_TYPES_LABEL = 'PDF, PNG, JPG'
 
-// API.md 오류 코드 → 사용 언어 문구 (DESIGN.md "오류" 상태: 오류 메시지 + 다시 시도)
+// DOC-UPLOAD-API.md 오류 코드 → 사용 언어 문구 (DESIGN.md "오류" 상태: 오류 메시지 + 다시 시도)
 const ERROR_MESSAGES = {
   FILE_REQUIRED: '파일을 선택해 주세요.',
   FILE_TYPE_NOT_ALLOWED: `${ALLOWED_TYPES_LABEL} 파일만 올릴 수 있어요. 다른 파일을 선택해 주세요.`,
