@@ -205,6 +205,43 @@ def report_sample(sample, results):
             print(f"    {count}회: {combo}")
 
 
+def judge_sample(sample, results):
+    """report_sample이 계산하는 값과 같은 근거로 통과/실패를 가른다.
+
+    PR #90 리뷰 코멘트(sjy0128): main()이 통계만 출력하고 항상 0을 반환해서
+    오타가 매번 그대로 나오거나 format_code가 호출마다 달라져도 자동 검사가
+    성공으로 끝났다. (통과 여부, 실패 이유 목록)을 돌려준다 — 통과하면 이유는 빈 리스트.
+    """
+    ok = [r["fields"] for r in results if r["ok"]]
+    reasons = []
+
+    if not ok:
+        reasons.append("성공한 호출이 없어 비교할 결과가 없음")
+        return False, reasons
+
+    for typo, fixed in sample.get("typo_targets", {}).items():
+        fixed_count = sum(1 for r in ok if any(f.get("label") == fixed for f in r))
+        if fixed_count == 0:
+            reasons.append(
+                f"'{typo}' -> '{fixed}' 교정이 성공 호출 {len(ok)}건 중 한 번도 안 됨"
+            )
+
+    hint = sample.get("conflict_line_hint")
+    if hint:
+        combos = set()
+        for r in ok:
+            matched = [f for f in r if hint in (f.get("label") or "")]
+            combos.add(
+                tuple(sorted((f.get("label"), f.get("format_code")) for f in matched))
+            )
+        if len(combos) >= 2:
+            reasons.append(
+                f"'{hint}' 줄의 (label, format_code) 조합이 호출마다 달라짐: {sorted(combos)}"
+            )
+
+    return not reasons, reasons
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -266,6 +303,7 @@ def main(argv=None):
         f" (호출 사이 {args.sleep}초 대기, 429/503은 최대 {args.max_retries}회 재시도)\n"
     )
 
+    all_passed = True
     for sample in samples:
         print(f"=== {sample['name']} — {sample['desc']} ({args.runs}회) ===")
         results = run_sample(
@@ -277,9 +315,15 @@ def main(argv=None):
             args.retry_delay,
         )
         report_sample(sample, results)
+        passed, reasons = judge_sample(sample, results)
+        if passed:
+            print("  판정: 통과")
+        else:
+            print(f"  판정: 실패 — {'; '.join(reasons)}")
+            all_passed = False
         print()
 
-    return 0
+    return 0 if all_passed else 1
 
 
 if __name__ == "__main__":
