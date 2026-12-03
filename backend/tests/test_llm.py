@@ -300,3 +300,58 @@ def test_review_answers_rejects_non_list(monkeypatch, reply):
     _fake_l3(monkeypatch, reply)
     with pytest.raises(llm.LLMCallError):
         llm.review_answers(L3_ANSWERS, language="vi")
+
+
+# L1 방향 결정 1절 (AI-plan docs/decisions/l1-direction-and-optional-long-text.md):
+# OCR 오타 라벨은 프롬프트에서 바로잡게 한다. 실측 사례: 생년원일·이데일·점수번호
+def _captured_l1_prompt(monkeypatch, masked_text, **kwargs):
+    captured = {}
+
+    def fake_call(prompt):
+        captured["prompt"] = prompt
+        return "[]"
+
+    monkeypatch.setattr(llm, "_call_gemini", fake_call)
+    llm.infer_fields(masked_text=masked_text, language="vi", **kwargs)
+    return captured["prompt"]
+
+
+def test_prompt_asks_to_fix_ocr_typo_labels(monkeypatch):
+    prompt = _captured_l1_prompt(monkeypatch, "@p1 0.1,0.2,0.3,0.02 | 생년원일")
+    assert "OCR" in prompt and "오타" in prompt
+    for typo, fixed in [
+        ("생년원일", "생년월일"),
+        ("이데일", "이메일"),
+        ("점수번호", "접수번호"),
+    ]:
+        assert typo in prompt and fixed in prompt
+    # 고친 라벨도 확정값이 아니다 (R2). 문서에 없는 항목을 지어내지 않게 한다
+    assert "새 항목을 만들지" in prompt
+
+
+def test_reanalysis_prompt_also_asks_to_fix_ocr_typo_labels(monkeypatch):
+    existing = [{"id": 1, "label": "생년원일", "format_code": "date"}]
+
+    def fake_call(prompt):
+        fake_call.prompt = prompt
+        return json.dumps(
+            [
+                {
+                    "label": "생년월일",
+                    "format_code": "date",
+                    "required": True,
+                    "prior_info_key": "birth_date",
+                    "description": "설명",
+                    "bbox": {"page": 1, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.02},
+                }
+            ]
+        )
+
+    monkeypatch.setattr(llm, "_call_gemini", fake_call)
+    llm.infer_fields(
+        masked_text="@p1 0.1,0.2,0.3,0.02 | 생년원일",
+        language="vi",
+        existing_fields=existing,
+        flagged_field_ids=[1],
+    )
+    assert "오타" in fake_call.prompt
