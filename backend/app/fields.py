@@ -112,7 +112,7 @@ def _clean_prior_info_key(item):
 
     서버는 사전 정보 값을 갖지 않으므로(prior_info_value 없음) 키만 정확하면 된다.
     모르는 키이거나 칸 형식과 맞지 않는 키(예: signature 칸의 phone)는 비운다.
-    L1 응답 스키마에도 enum이 있지만 Gemini가 늘 지키지는 않으므로 서버에서 다시 거른다.
+    L1 응답 스키마에도 enum이 있지만 LLM 응답을 그대로 믿지 않고 서버에서 다시 거른다.
     """
     key = item.get("prior_info_key")
     if llm.PRIOR_INFO_FORMATS.get(key) != item.get("format_code"):
@@ -232,7 +232,7 @@ def infer_fields(
             )
         except llm.LLMCallError as exc:
             # 원인(설정 누락·키 오류·응답 형식)을 서버 로그로 남긴다. 응답에는 코드만 준다.
-            # 메시지에는 API 키·원문이 들어가지 않는다(키는 URL에만 있고 urllib 오류 문구에 안 나옴).
+            # 메시지에는 API 키·원문이 들어가지 않는다(키는 Authorization 헤더에만 있고 llm._call_llm 오류 문구에 안 넣음).
             # 응답 형식 오류 문구에 L1 응답 일부가 붙을 수 있어 앞부분만 남긴다
             logger.warning("작성 건(%s) L1 호출 실패: %s", draft_id, str(exc)[:200])
             # 상태·단계는 바꾸지 않고 사용자가 다시 시도할 수 있게 한다 (FIELD-CHECK-API.md)

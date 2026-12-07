@@ -268,7 +268,7 @@ def test_llm_explain_text_parses_response(monkeypatch):
         seen["prompt"], seen["schema"] = prompt, schema
         return json.dumps({"explanation": "  쉬운 풀이  "})
 
-    monkeypatch.setattr(llm, "_call_gemini", fake_call)
+    monkeypatch.setattr(llm, "_call_llm", fake_call)
     assert llm.explain_text("보호자 동의", "vi", "기본 설명") == "쉬운 풀이"
     assert seen["schema"] == llm.EXPLAIN_SCHEMA
     assert "보호자 동의" in seen["prompt"] and "기본 설명" in seen["prompt"]
@@ -281,6 +281,6 @@ def test_llm_explain_text_parses_response(monkeypatch):
 def test_llm_explain_text_rejects_bad_response(monkeypatch, reply):
     from app import llm
 
-    monkeypatch.setattr(llm, "_call_gemini", lambda prompt, schema=None: reply)
+    monkeypatch.setattr(llm, "_call_llm", lambda prompt, schema=None: reply)
     with pytest.raises(llm.LLMCallError):
         llm.explain_text("보호자", "vi")
