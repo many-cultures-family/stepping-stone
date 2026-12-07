@@ -146,35 +146,45 @@ def test_infer_rejects_wrong_type_field_without_saving_anything(
 
 
 # (c) 빠진 필드: _validate_field_shape는 "있으면 타입만" 보므로 label·bbox가 아예
-# 없어도 통과한다. app/fields.py는 빈 문자열/빈 객체로 저장하고, compute_errors는
-# format_code·required만 보므로 이 항목에는 어떤 오류도 표시되지 않는다
-@pytest.mark.xfail(strict=True, reason="[미배정] label·bbox 누락 시 오류 없음")
-def test_infer_flags_error_when_label_and_bbox_are_missing(
-    client, db, seed_user_id, monkeypatch
+# 없어도 통과하고, app/fields.py는 빈 문자열/빈 객체로 저장한다. compute_errors가
+# 이런 항목을 LABEL_MISSING·BBOX_MISSING으로 표시하는지 확인한다 (t67).
+# compute_errors는 항목당 오류 하나만 내므로(elif), 둘 다 빠지면 LABEL_MISSING이 먼저다
+_BBOX = {"page": 1, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.02}
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected_code"),
+    [
+        (("label", "bbox"), "LABEL_MISSING"),
+        (("label",), "LABEL_MISSING"),
+        (("bbox",), "BBOX_MISSING"),
+    ],
+    ids=["label_and_bbox_missing", "label_only_missing", "bbox_only_missing"],
+)
+def test_infer_flags_error_when_label_or_bbox_is_missing(
+    client, db, seed_user_id, monkeypatch, missing, expected_code
 ):
     draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
     insert_document(db, draft_id, masked_text="문서 내용")
-    _gemini_returns(
-        monkeypatch,
-        [
-            {
-                # label, bbox 둘 다 빠짐
-                "format_code": "name",
-                "required": True,
-                "description": "설명",
-            }
-        ],
-    )
+    item = {
+        "label": "성명",
+        "format_code": "name",
+        "required": True,
+        "description": "설명",
+        "bbox": _BBOX,
+    }
+    for key in missing:
+        del item[key]
+    _gemini_returns(monkeypatch, [item])
 
     res = infer(client, draft_id)
 
     assert res.status_code == 200
     body = res.json()
     field = body["fields"][0]
-    assert field["label"] == ""
-    assert field["bbox"] == {}
-    # 바라는 동작: 라벨·bbox가 빈 항목은 오류로 표시돼야 한다
-    assert body.get("errors")
+    assert field["label"] == ("" if "label" in missing else "성명")
+    assert field["bbox"] == ({} if "bbox" in missing else _BBOX)
+    assert body.get("errors") == [{"field_id": field["id"], "code": expected_code}]
 
 
 # (d) 오타 라벨이 그대로인 응답: 재분석 응답이 표시한 항목의 내용을 바꾸지 않고 그대로
