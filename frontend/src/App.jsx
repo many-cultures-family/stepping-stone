@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import { startWriting } from './api/priorInfo.js'
+import { startReview } from './api/review.js'
 import { AuthProvider } from './auth/AuthContext.jsx'
 import { LOGIN_ERROR_MESSAGES } from './auth/loginErrors.js'
 import { useAuth } from './auth/useAuth.js'
@@ -76,7 +77,7 @@ function AppContent() {
           />
         )}
         {/* F-04 가상 작성 (VIRTUAL-FORM-API.md 항목 1). 원본 위에 입력칸을 겹쳐 그린다 */}
-        {route.name === 'writing' && status === 'authenticated' && <WritingPage key={route.params.draftId} draftId={route.params.draftId} />}
+        {route.name === 'writing' && status === 'authenticated' && <WritingRoute key={route.params.draftId} draftId={route.params.draftId} />}
         {route.name === 'writing' && status === 'anonymous' && (
           <Container sx={{ py: 6 }}>
             <LoginRequired />
@@ -132,6 +133,22 @@ function PriorInfoRoute({ draftId, language }) {
         // 항목을 확정하면(prior_info 단계) 항목 확인 화면이 다시 열리지 않으므로 목록으로 돌아간다
         onBack={() => navigate('/drafts')}
         backLabel={draftId ? '내 작성 목록으로' : undefined}
+      />
+    </>
+  )
+}
+
+// F-04 가상 작성. '검토하러 가기'를 누르면 review:start(REVIEW-PRIVACY-API.md 항목 1, writing → review)를 보내고
+// 성공하면 검토 화면으로 간다. 이 요청이 없으면 작성 건이 writing 단계에 머물러 검토 요청이 409 DRAFT_STEP_INVALID 가 된다
+function WritingRoute({ draftId }) {
+  const { busy, error, run, clearError } = useSingleFlight()
+  return (
+    <>
+      <ActionError error={error} onClose={clearError} texts={START_REVIEW_ERROR_TEXT} />
+      <WritingPage
+        draftId={draftId}
+        onStartReview={() => run(() => startReview(draftId).then(() => navigate(`/drafts/${draftId}/review`)))}
+        startingReview={busy}
       />
     </>
   )
@@ -211,12 +228,19 @@ const ACTION_ERROR_TEXT = {
   NETWORK_ERROR: '서버 연결 실패. 잠시 후 다시 시도해 주세요.',
 }
 
-function ActionError({ error, onClose }) {
+// 검토 시작(POST .../review:start, REVIEW-PRIVACY-API.md 항목 1)에서만 뜻이 다른 코드
+const START_REVIEW_ERROR_TEXT = {
+  FIELDS_NOT_CONFIRMED: '입력 항목을 아직 확정하지 않은 작성 건이에요. 내 작성 목록에서 다음 할 일을 확인해 주세요.',
+  DRAFT_STEP_INVALID: '이 작성 건은 지금 가상 작성 단계가 아니에요. 내 작성 목록에서 다음 할 일을 확인해 주세요.',
+  DRAFT_NOT_EDITABLE: '반려되었거나 끝난 작성 건이라 검토로 넘어갈 수 없어요.',
+}
+
+function ActionError({ error, onClose, texts }) {
   if (!error) return null
   return (
     <Container sx={{ pt: 2 }}>
       <Alert severity="error" onClose={onClose}>
-        {ACTION_ERROR_TEXT[error.code] ?? '문제가 생겼어요. 다시 시도해 주세요.'}
+        {texts?.[error.code] ?? ACTION_ERROR_TEXT[error.code] ?? '문제가 생겼어요. 다시 시도해 주세요.'}
       </Alert>
     </Container>
   )
