@@ -24,6 +24,9 @@ import { fontFor, formatError, inputRect, isInput, joinDate, splitDate } from '.
 // - 불일치: 사전 정보와 짝지어진 칸(prior_info_key)에 저장된 값과 다르게 쓰면 주황으로 알린다. 판정은 브라우저가 한다
 //   (VIRTUAL-FORM-API.md, utils/priorMismatch.js, 표기 맞춤 규칙은 GET /api/prior-info-rules). 이사 전 주소처럼 일부러 다르게 쓴 칸은 '그대로 둘게요'로 확인만 남긴다
 //   (R3 예외). 확인은 그 값에만 붙어서, 값을 다시 고치면 다시 판정한다. 확인 기록도 입력값과 같이 브라우저에 둔다
+// - 검토로 넘어가기: '검토하러 가기'는 전체 확인(checkAll)을 먼저 하고, 필수 빈칸·형식 오류·확인 안 한 불일치가 없을 때만
+//   onStartReview 를 부른다. App.jsx 의 WritingRoute 가 review:start(REVIEW-PRIVACY-API.md 항목 1, writing → review)를 보내고
+//   검토 화면으로 옮긴다. 입력값은 이미 브라우저(saveDraftInput)에 있어 검토 화면이 그대로 읽는다. 서버로 보내는 값은 없다
 
 // API 오류 코드 → 문구
 const ERROR_TEXT = {
@@ -35,7 +38,7 @@ const ERROR_TEXT = {
 }
 
 
-export default function WritingPage({ draftId }) {
+export default function WritingPage({ draftId, onStartReview, startingReview = false }) {
   const { setLoggedOut } = useAuth()
   const [state, setState] = useState({ status: 'loading', error: null, form: null })
   const [values, setValues] = useState({})
@@ -151,6 +154,11 @@ export default function WritingPage({ draftId }) {
     setTouched(Object.fromEntries(inputFields.map((f) => [f.field_id, true])))
     const first = inputFields.find((f) => errors[f.field_id] || (f.required && !values[f.field_id]?.trim()) || mismatch[f.field_id] === 'mismatch')
     if (first) focusField(first.field_id)
+    return !first
+  }
+
+  function goReview() {
+    if (checkAll()) onStartReview?.()
   }
 
   if (state.status === 'loading') {
@@ -260,7 +268,12 @@ export default function WritingPage({ draftId }) {
                 </Box>
               )}
               <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={1} sx={{ mt: 2.5 }}>
-                <Button variant="contained" onClick={checkAll}>
+                {onStartReview && (
+                  <Button variant="contained" onClick={goReview} disabled={startingReview}>
+                    {startingReview ? '검토로 넘어가는 중…' : '검토하러 가기'}
+                  </Button>
+                )}
+                <Button variant={onStartReview ? 'outlined' : 'contained'} onClick={checkAll}>
                   빠진 칸·형식 확인
                 </Button>
                 <Button variant="outlined" onClick={() => navigate('/drafts')}>
