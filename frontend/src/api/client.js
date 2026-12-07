@@ -1,6 +1,6 @@
 // FastAPI 서버 호출용 fetch 래퍼.
 // 개발 중에는 vite.config.js 프록시가 /api 를 FastAPI로 넘긴다.
-// LLM(Gemini) 호출은 프론트에서 하지 않는다. 항상 FastAPI를 거친다.
+// LLM(OpenAI) 호출은 프론트에서 하지 않는다. 항상 FastAPI를 거친다.
 
 /**
  * 서버 오류. code 는 각 API 문서(AI-plan docs/api/*-API.md)의 오류 코드 (예: FILE_TYPE_NOT_ALLOWED),

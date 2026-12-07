@@ -1,15 +1,16 @@
-# L1 입력 항목 추론·L2 쉬운 풀이·L3 서술형 검토 (03-rules-states-llm.md 3-4 L1·L2·L3). Gemini 호출은 서버 코드 중 이 파일에서만 한다
-# (CLAUDE.md "LLM은 FastAPI 서버에서만 호출한다"). 모델명은 .env(GEMINI_MODEL)에서만 읽는다.
+# L1 입력 항목 추론·L2 쉬운 풀이·L3 서술형 검토 (03-rules-states-llm.md 3-4 L1·L2·L3). LLM(OpenAI) 호출은 서버 코드 중
+# 이 파일에서만 한다 (CLAUDE.md "LLM은 FastAPI 서버에서만 호출한다"). 모델명은 .env(OPENAI_MODEL)에서만 읽는다.
+# 제공자·모델·환경변수 이름은 AI-plan #161(docs/decisions/llm-provider-and-open-items.md 안건 1 a~c) 결정을 따른다.
 import json
 import os
 import urllib.error
 import urllib.request
 
-GEMINI_URL_TEMPLATE = (
-    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-)
+# Chat Completions. SDK 없이 urllib로 직접 부른다 (#161: requirements.txt를 바꾸지 않는다)
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+LLM_TIMEOUT_SECONDS = 20
 
-# Gemini가 고를 수 있는 입력 형식(R2)·사전 정보 종류(US-04). L1 응답 스키마에 그대로 쓴다
+# L1이 고를 수 있는 입력 형식(R2)·사전 정보 종류(US-04). L1 응답 스키마에 그대로 쓴다
 FORMAT_CODES = [
     "phone",
     "date",
@@ -33,38 +34,49 @@ PRIOR_INFO_FORMATS = {
 }
 PRIOR_INFO_KEYS = list(PRIOR_INFO_FORMATS)
 
-# generationConfig.responseSchema — Gemini가 코드 펜스(```json)로 감싸거나 스키마에
-# 안 맞는 응답을 주지 않도록 강제한다 (F-02 리뷰 — responseMimeType 없이는 응답이
-# 마크다운으로 감싸져 json.loads가 항상 실패했다)
+# 응답 스키마 (OpenAI Structured Outputs, response_format json_schema strict). LLM이 코드 펜스(```json)로
+# 감싸거나 스키마에 안 맞는 응답을 주지 않도록 강제한다 (F-02 리뷰 — 형식 강제 없이는 응답이 마크다운으로
+# 감싸져 json.loads가 항상 실패했다). strict 모드 규칙: 모든 속성을 required에 넣고 additionalProperties는
+# false로 둔다. 빈 값을 허용할 속성은 type에 "null"을 같이 적는다 (Gemini의 "nullable": True 자리).
+# 최상위가 배열인 스키마(L1·L3)는 strict 모드가 받지 않아 _call_llm이 {"items": 배열}로 감싸 보내고 풀어서 돌려준다.
 RESPONSE_SCHEMA = {
-    "type": "ARRAY",
+    "type": "array",
     "items": {
-        "type": "OBJECT",
+        "type": "object",
         "properties": {
-            "label": {"type": "STRING"},
-            "format_code": {"type": "STRING", "enum": FORMAT_CODES},
-            "required": {"type": "BOOLEAN"},
+            "label": {"type": "string"},
+            "format_code": {"type": "string", "enum": FORMAT_CODES},
+            "required": {"type": "boolean"},
             "prior_info_key": {
-                "type": "STRING",
-                "enum": PRIOR_INFO_KEYS,
-                "nullable": True,
+                "type": ["string", "null"],
+                "enum": [*PRIOR_INFO_KEYS, None],
             },
-            "description": {"type": "STRING"},
-            # choice의 보기. 스키마에 없으면 Gemini가 아예 돌려주지 않아 선택형 보기가 늘 비었다
-            "options": {"type": "ARRAY", "items": {"type": "STRING"}, "nullable": True},
+            "description": {"type": "string"},
+            # choice의 보기. 스키마에 없으면 LLM이 아예 돌려주지 않아 선택형 보기가 늘 비었다
+            "options": {"type": ["array", "null"], "items": {"type": "string"}},
             "bbox": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {
-                    "page": {"type": "INTEGER"},
-                    "x": {"type": "NUMBER"},
-                    "y": {"type": "NUMBER"},
-                    "w": {"type": "NUMBER"},
-                    "h": {"type": "NUMBER"},
+                    "page": {"type": "integer"},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "w": {"type": "number"},
+                    "h": {"type": "number"},
                 },
                 "required": ["page", "x", "y", "w", "h"],
+                "additionalProperties": False,
             },
         },
-        "required": ["label", "format_code", "required", "description", "bbox"],
+        "required": [
+            "label",
+            "format_code",
+            "required",
+            "prior_info_key",
+            "description",
+            "options",
+            "bbox",
+        ],
+        "additionalProperties": False,
     },
 }
 
@@ -88,7 +100,7 @@ def infer_fields(masked_text, language, existing_fields=None, flagged_field_ids=
     (F-02 리뷰 — 프롬프트만 믿으면 L1이 표시한 항목만 돌려줘 나머지가 지워질 수 있다)
     """
     prompt = _build_prompt(masked_text, language, existing_fields, flagged_field_ids)
-    response_text = _call_gemini(prompt)
+    response_text = _call_llm(prompt)
     try:
         fields = json.loads(response_text)
     except ValueError as exc:
@@ -228,44 +240,101 @@ def _build_prompt(masked_text, language, existing_fields, flagged_field_ids):
     return "\n\n".join(parts)
 
 
-def _call_gemini(prompt, schema=None):
-    # schema: 응답 형식. 없으면 L1 항목 목록 형식(RESPONSE_SCHEMA)
-    api_key = os.environ.get("GEMINI_API_KEY")
-    model = os.environ.get("GEMINI_MODEL")
-    if not api_key or not model:
-        raise LLMCallError("GEMINI_API_KEY 또는 GEMINI_MODEL이 설정되지 않음")
+def _strict_object(schema):
+    """최상위 배열은 strict 모드가 받지 않으므로 {"items": 배열} 객체로 감싼다. 객체는 그대로"""
+    if schema["type"] != "array":
+        return schema, False
+    wrapped = {
+        "type": "object",
+        "properties": {"items": schema},
+        "required": ["items"],
+        "additionalProperties": False,
+    }
+    return wrapped, True
 
-    url = f"{GEMINI_URL_TEMPLATE.format(model=model)}?key={api_key}"
+
+def _call_llm(prompt, schema=None):
+    """프롬프트를 보내고 schema 모양의 JSON 글자를 돌려준다. 실패는 모두 LLMCallError.
+
+    schema: 응답 형식. 없으면 L1 항목 목록 형식(RESPONSE_SCHEMA).
+    temperature·reasoning_effort는 보내지 않는다 (#161 안건 1 g: temperature 조정은 t75 실측 뒤 결정).
+    오류 메시지 앞부분(':' 앞)은 호출부 로그에 남으므로 원인 종류만 적고, API 키·프롬프트·응답 본문은 넣지 않는다.
+    """
+    api_key = os.environ.get("OPENAI_API_KEY")
+    model = os.environ.get("OPENAI_MODEL")
+    if not api_key or not model:
+        raise LLMCallError("OPENAI_API_KEY 또는 OPENAI_MODEL이 설정되지 않음")
+
+    response_schema, wrapped = _strict_object(schema or RESPONSE_SCHEMA)
     body = json.dumps(
         {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseSchema": schema or RESPONSE_SCHEMA,
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "llm_response",
+                    "strict": True,
+                    "schema": response_schema,
+                },
             },
         }
     ).encode("utf-8")
     request = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        OPENAI_CHAT_URL,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=LLM_TIMEOUT_SECONDS) as response:
             payload = json.loads(response.read())
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
-        raise LLMCallError(f"Gemini 호출 실패: {exc}") from exc
+    except urllib.error.HTTPError as exc:
+        # 401 키 오류, 429 한도 초과, 5xx 등. 오류 본문은 남기지 않는다
+        raise LLMCallError(f"OpenAI 오류 응답 {exc.code}: {exc.reason}") from exc
+    except (TimeoutError, urllib.error.URLError, OSError) as exc:
+        if isinstance(exc, TimeoutError) or isinstance(
+            getattr(exc, "reason", None), TimeoutError
+        ):
+            raise LLMCallError(
+                f"OpenAI 호출 시간 초과: {LLM_TIMEOUT_SECONDS}초"
+            ) from exc
+        raise LLMCallError(f"OpenAI 호출 실패: {exc}") from exc
+    except ValueError as exc:
+        raise LLMCallError(f"OpenAI 응답이 JSON이 아님: {exc}") from exc
 
     try:
-        return payload["candidates"][0]["content"]["parts"][0]["text"]
+        choice = payload["choices"][0]
+        message = choice["message"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise LLMCallError(f"Gemini 응답 형식이 다름: {exc}") from exc
+        raise LLMCallError(f"OpenAI 응답 형식이 다름: {exc}") from exc
+    if message.get("refusal"):
+        raise LLMCallError("OpenAI가 응답을 거절함")
+    if choice.get("finish_reason") == "length":
+        raise LLMCallError("OpenAI 응답이 길이 제한으로 잘림")
+    content = message.get("content")
+    if not isinstance(content, str):
+        raise LLMCallError("OpenAI 응답 형식이 다름: content 없음")
+    if not wrapped:
+        return content
+
+    try:
+        items = json.loads(content)["items"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise LLMCallError(f"OpenAI 응답이 스키마와 다름: {exc}") from exc
+    return json.dumps(items, ensure_ascii=False)
 
 
 # ── L2 쉬운 풀이 (03-rules-states-llm.md 3-4 L2, WORD-EXPLAIN-API.md 항목 2) ──
 
 EXPLAIN_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {"explanation": {"type": "STRING"}},
+    "type": "object",
+    "properties": {"explanation": {"type": "string"}},
     "required": ["explanation"],
+    "additionalProperties": False,
 }
 
 # 설명 언어 이름. MVP는 vi 하나 (VIETNAMESE-SCOPE.md), 구조는 user.language를 그대로 받는다
@@ -279,7 +348,7 @@ def explain_text(selected_text, language, glossary_explanation=None):
     보내지 않는 것: 사용자가 입력한 값, 사전 정보, 문서 전체 (03 3-4 L2).
     반환: 풀이 문자열 (비어 있으면 LLMCallError)
     """
-    response_text = _call_gemini(
+    response_text = _call_llm(
         _build_explain_prompt(selected_text, language, glossary_explanation),
         schema=EXPLAIN_SCHEMA,
     )
@@ -324,16 +393,17 @@ def _build_explain_prompt(selected_text, language, glossary_explanation):
 REVIEW_KINDS = ["맞춤법", "문법", "질문 의도", "보충"]
 
 REVIEW_RESPONSE_SCHEMA = {
-    "type": "ARRAY",
+    "type": "array",
     "items": {
-        "type": "OBJECT",
+        "type": "object",
         "properties": {
-            "form_field_id": {"type": "INTEGER"},
-            "kind": {"type": "STRING", "enum": REVIEW_KINDS},
-            "suggested_text": {"type": "STRING", "nullable": True},
-            "explanation": {"type": "STRING"},
+            "form_field_id": {"type": "integer"},
+            "kind": {"type": "string", "enum": REVIEW_KINDS},
+            "suggested_text": {"type": ["string", "null"]},
+            "explanation": {"type": "string"},
         },
-        "required": ["form_field_id", "kind", "explanation"],
+        "required": ["form_field_id", "kind", "suggested_text", "explanation"],
+        "additionalProperties": False,
     },
 }
 
@@ -354,7 +424,7 @@ def review_answers(answers, language):
         return []
     known_ids = {a["form_field_id"] for a in answers}
     prompt = _build_review_prompt(answers, language)
-    response_text = _call_gemini(prompt, schema=REVIEW_RESPONSE_SCHEMA)
+    response_text = _call_llm(prompt, schema=REVIEW_RESPONSE_SCHEMA)
     try:
         suggestions = json.loads(response_text)
     except ValueError as exc:

@@ -1,9 +1,9 @@
-# F-02 리뷰: Gemini 응답(_call_gemini 반환값)을 서버가 실제로 어떻게 처리하는지 확인한다.
-# tests/test_llm.py와 같은 방식(함수형, 클래스 없음, _call_gemini monkeypatch)을 쓰되,
+# F-02 리뷰: LLM 응답(_call_llm 반환값)을 서버가 실제로 어떻게 처리하는지 확인한다.
+# tests/test_llm.py와 같은 방식(함수형, 클래스 없음, _call_llm monkeypatch)을 쓰되,
 # 여기서는 /api/drafts/{id}/fields:infer 엔드포인트를 통해 llm.infer_fields의 실제 검증
 # (_validate_field_shape 등) + app/fields.py의 저장·오류 표시 로직까지 같이 거친다.
-# 프롬프트 문자열이나 "Gemini가 잘 고쳐 준다"는 가정은 검사하지 않는다 — 주어진 응답에
-# 서버가 실제로 하는 일(저장·거절·오류 표시)만 확인한다. 실제 Gemini는 부르지 않는다.
+# 프롬프트 문자열이나 "LLM이 잘 고쳐 준다"는 가정은 검사하지 않는다 — 주어진 응답에
+# 서버가 실제로 하는 일(저장·거절·오류 표시)만 확인한다. 실제 LLM은 부르지 않는다.
 import json
 
 import pytest
@@ -20,8 +20,8 @@ def infer(client, draft_id, body=None):
     return client.post(INFER_PATH.format(draft_id), json=body)
 
 
-def _gemini_returns(monkeypatch, fields):
-    monkeypatch.setattr(llm, "_call_gemini", lambda prompt: json.dumps(fields))
+def _llm_returns(monkeypatch, fields):
+    monkeypatch.setattr(llm, "_call_llm", lambda prompt: json.dumps(fields))
 
 
 # ── 1. 재분석: label만 바뀐 응답이 기존 항목의 id·format_code 매핑을 깨지 않는지 ──
@@ -40,7 +40,7 @@ def test_reanalysis_label_only_change_keeps_other_field_format_code_mapped(
         db, draft_id, label="이매일 주소", format_code="email", required=1
     )
 
-    _gemini_returns(
+    _llm_returns(
         monkeypatch,
         [
             {
@@ -91,7 +91,7 @@ def test_infer_accepts_unknown_format_code_and_reports_it_as_error(
 ):
     draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
     insert_document(db, draft_id, masked_text="문서 내용")
-    _gemini_returns(
+    _llm_returns(
         monkeypatch,
         [
             {
@@ -120,7 +120,7 @@ def test_infer_rejects_wrong_type_field_without_saving_anything(
 ):
     draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
     insert_document(db, draft_id, masked_text="문서 내용")
-    _gemini_returns(
+    _llm_returns(
         monkeypatch,
         [
             {
@@ -175,7 +175,7 @@ def test_infer_flags_error_when_label_or_bbox_is_missing(
     }
     for key in missing:
         del item[key]
-    _gemini_returns(monkeypatch, [item])
+    _llm_returns(monkeypatch, [item])
 
     res = infer(client, draft_id)
 
@@ -199,7 +199,7 @@ def test_reanalysis_accepts_flagged_item_returned_unchanged(
         db, draft_id, label="이매일 주소", format_code="email", required=1
     )
 
-    _gemini_returns(
+    _llm_returns(
         monkeypatch,
         [
             {
@@ -235,7 +235,7 @@ def test_second_reanalysis_rejects_id_deleted_by_first_reanalysis(
         db, draft_id, label="항목1", format_code="name", required=1
     )
 
-    _gemini_returns(
+    _llm_returns(
         monkeypatch,
         [
             {

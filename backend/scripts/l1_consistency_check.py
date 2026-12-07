@@ -1,11 +1,11 @@
-"""L1(app/llm.infer_fields) 오타 교정·형식 일관성을 실제 Gemini 호출로 측정한다.
+"""L1(app/llm.infer_fields) 오타 교정·형식 일관성을 실제 LLM(OpenAI) 호출로 측정한다.
 
 pytest 기본 실행(pytest.ini testpaths = tests)에 안 걸리게 scripts/ 에 둔다.
-GEMINI_API_KEY·GEMINI_MODEL은 환경 변수로만 읽고, 값은 이 스크립트가 출력·저장하지 않는다.
+OPENAI_API_KEY·OPENAI_MODEL은 환경 변수로만 읽고, 값은 이 스크립트가 출력·저장하지 않는다.
 
 사용법 (backend/ 에서, venv 활성화 후):
-  GEMINI_API_KEY=... GEMINI_MODEL=... python -m scripts.l1_consistency_check
-  GEMINI_API_KEY=... GEMINI_MODEL=... python -m scripts.l1_consistency_check --runs 20 --samples typo_labels
+  OPENAI_API_KEY=... OPENAI_MODEL=... python -m scripts.l1_consistency_check
+  OPENAI_API_KEY=... OPENAI_MODEL=... python -m scripts.l1_consistency_check --runs 20 --samples typo_labels
 
 main과 t50(#87)+t51(#88)을 합친 상태를 비교하려면, backend/app/llm.py만 그 커밋으로
 바꿔 두고(예: 로컬에 머지한 브랜치를 체크아웃) 같은 명령을 두 번 돌려 출력을 비교한다.
@@ -25,11 +25,11 @@ from app import llm
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = BACKEND_DIR / "tests" / "fixtures" / "llm_samples"
 
-# app/llm.py _call_gemini의 20초 urlopen 타임아웃에 근접하는지 보는 기준(초)
+# app/llm.py _call_llm의 20초 urlopen 타임아웃에 근접하는지 보는 기준(초)
 NEAR_TIMEOUT_SECONDS = 15
 
-# 무료 등급 Gemini 쿼터가 분당 요청 수를 엄격히 제한해 연속 호출이면 곧바로
-# 429(Too Many Requests)가 난다. 호출 사이 기본 대기(--sleep)와 429/503
+# 분당 요청·토큰 한도를 넘으면 429(Too Many Requests)가 난다 (Gemini 무료 등급 때 만든 장치,
+# OpenAI에서도 429·503은 같은 뜻이라 그대로 둔다). 호출 사이 기본 대기(--sleep)와 429/503
 # 재시도(--max-retries, --retry-delay)로 쿼터 창을 피해 간다.
 RETRYABLE_STATUS_CODES = ("429", "503")
 
@@ -332,9 +332,9 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
 
-    if not os.environ.get("GEMINI_API_KEY") or not os.environ.get("GEMINI_MODEL"):
+    if not os.environ.get("OPENAI_API_KEY") or not os.environ.get("OPENAI_MODEL"):
         print(
-            "GEMINI_API_KEY 또는 GEMINI_MODEL 환경 변수가 없습니다. "
+            "OPENAI_API_KEY 또는 OPENAI_MODEL 환경 변수가 없습니다. "
             "이 스크립트는 그 값을 출력·저장하지 않으니 호출 전에 셸에서 설정하세요.",
             file=sys.stderr,
         )
@@ -347,9 +347,9 @@ def main(argv=None):
 
     total_calls = len(samples) * args.runs
     print(f"커밋: {git_commit()}")
-    print(f"모델: {os.environ['GEMINI_MODEL']}")
+    print(f"모델: {os.environ['OPENAI_MODEL']}")
     print(
-        f"샘플 {len(samples)}개 x {args.runs}회 = 총 {total_calls}회 Gemini 호출 예정"
+        f"샘플 {len(samples)}개 x {args.runs}회 = 총 {total_calls}회 LLM 호출 예정"
         f" (호출 사이 {args.sleep}초 대기, 429/503은 최대 {args.max_retries}회 재시도)\n"
     )
 

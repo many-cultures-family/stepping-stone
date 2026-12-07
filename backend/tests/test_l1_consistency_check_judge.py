@@ -1,7 +1,7 @@
 # PR #90 리뷰 코멘트(sjy0128): l1_consistency_check.py의 main()이 통계만 출력하고
 # 항상 0을 반환해서, 오타가 매번 그대로 나오거나 format_code가 호출마다 달라져도
 # 자동 검사가 성공으로 끝났다. judge_sample을 고정 응답으로 테스트해 판정 로직을 고정한다.
-# main()을 거치는 테스트만 _call_gemini를 monkeypatch한다 — 그 외엔 네트워크 호출 없음.
+# main()을 거치는 테스트만 _call_llm을 monkeypatch한다 — 그 외엔 네트워크 호출 없음.
 import json
 
 from app import llm
@@ -28,8 +28,8 @@ def _ok(fields):
     return {"ok": True, "fields": fields, "timings": []}
 
 
-def _call_gemini_sequence(responses):
-    """fake _call_gemini — 호출할 때마다 responses를 순서대로 하나씩 돌려준다."""
+def _call_llm_sequence(responses):
+    """fake _call_llm — 호출할 때마다 responses를 순서대로 하나씩 돌려준다."""
     iterator = iter(responses)
 
     def _call(prompt, schema=None):
@@ -218,11 +218,11 @@ def test_judge_sample_passes_when_success_ratio_is_exactly_half():
 def test_main_typo_labels_returns_nonzero_when_fixed_label_missing_from_all_calls(
     monkeypatch,
 ):
-    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
-    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_MODEL", "dummy")
     monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
     responses = [[{"label": "성명", "format_code": "name"}]] * 10
-    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+    monkeypatch.setattr(llm, "_call_llm", _call_llm_sequence(responses))
 
     exit_code = script.main(["--samples", "typo_labels"])
 
@@ -230,20 +230,20 @@ def test_main_typo_labels_returns_nonzero_when_fixed_label_missing_from_all_call
 
 
 def test_main_typo_labels_returns_nonzero_when_success_ratio_below_half(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
-    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_MODEL", "dummy")
     monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
 
     def _flaky(prompt, schema=None):
         _flaky.calls += 1
         if _flaky.calls <= 4:
             return json.dumps(FIXED_TYPO_FIELDS)
-        raise llm.LLMCallError("Gemini 호출 실패: HTTP Error 429: Too Many Requests")
+        raise llm.LLMCallError("OpenAI 오류 응답 429: Too Many Requests")
 
     _flaky.calls = 0
-    monkeypatch.setattr(llm, "_call_gemini", _flaky)
+    monkeypatch.setattr(llm, "_call_llm", _flaky)
 
-    # 재시도를 끄지 않으면 429 응답마다 재시도가 추가로 _call_gemini를 불러
+    # 재시도를 끄지 않으면 429 응답마다 재시도가 추가로 _call_llm을 불러
     # 성공/실패 호출 수(--runs)와 _flaky.calls 수가 어긋난다
     exit_code = script.main(["--samples", "typo_labels", "--max-retries", "0"])
 
@@ -251,11 +251,11 @@ def test_main_typo_labels_returns_nonzero_when_success_ratio_below_half(monkeypa
 
 
 def test_main_typo_labels_returns_nonzero_when_only_first_call_is_fixed(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
-    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_MODEL", "dummy")
     monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
     responses = [FIXED_TYPO_FIELDS] + [RAW_TYPO_FIELDS] * 9
-    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+    monkeypatch.setattr(llm, "_call_llm", _call_llm_sequence(responses))
 
     exit_code = script.main(["--samples", "typo_labels"])
 
@@ -263,11 +263,11 @@ def test_main_typo_labels_returns_nonzero_when_only_first_call_is_fixed(monkeypa
 
 
 def test_main_typo_labels_returns_zero_when_all_calls_are_fixed(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "dummy")
-    monkeypatch.setenv("GEMINI_MODEL", "dummy")
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_MODEL", "dummy")
     monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
     responses = [FIXED_TYPO_FIELDS] * 10
-    monkeypatch.setattr(llm, "_call_gemini", _call_gemini_sequence(responses))
+    monkeypatch.setattr(llm, "_call_llm", _call_llm_sequence(responses))
 
     exit_code = script.main(["--samples", "typo_labels"])
 
