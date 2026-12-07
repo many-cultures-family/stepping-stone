@@ -279,6 +279,29 @@ def test_review_request_skips_empty_optional_answer(
     assert row["reviewed_at"] is not None
 
 
+def test_review_request_filled_optional_answer_processed_normally(
+    client, db, optional_draft, fake_l3
+):
+    """선택 칸에 값이 있으면 필수 칸과 똑같이 L3로 간다 (required는 빈 칸일 때만 본다)"""
+    d, a, b = optional_draft
+    fake_l3.reply = [
+        {
+            "form_field_id": b,
+            "kind": "문법",
+            "suggested_text": "감사합니다.",
+            "explanation": "설명",
+        }
+    ]
+    res = _post(client, d, _answers(a, b))
+    assert res.status_code == 200
+    assert res.json() == {"suggestions": fake_l3.reply}
+    sent = fake_l3.calls[0][0]
+    assert [x["form_field_id"] for x in sent] == [a, b]
+    row = _draft_row(db, d)
+    assert row["review_count"] == 1
+    assert row["reviewed_at"] is not None
+
+
 def test_review_request_empty_required_answer_still_rejected(
     client, optional_draft, fake_l3
 ):
