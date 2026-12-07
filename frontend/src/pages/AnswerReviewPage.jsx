@@ -315,8 +315,9 @@ function ReviewPanel({ reviewStatus, answerCount, emptyCount, skippedCount = 0, 
         )}
 
         {onBack && (
+          // onBack 은 목록(/drafts)으로만 가고 단계를 되돌리지 않는다. 작성으로 돌아가려면 목록의 '다시 작성하기'(:revert)를 쓴다
           <Button color="inherit" onClick={onBack}>
-            작성 화면으로 돌아가기
+            내 작성 목록으로
           </Button>
         )}
       </Stack>
