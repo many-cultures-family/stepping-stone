@@ -18,5 +18,10 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    // 화면 테스트 (npm test). jsdom 에서 그린다
+    test: {
+      environment: 'jsdom',
+      setupFiles: './src/test/setup.js',
+    },
   }
 })
