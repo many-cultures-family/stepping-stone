@@ -266,3 +266,112 @@ def test_second_reanalysis_rejects_id_deleted_by_first_reanalysis(
         "SELECT id FROM form_field WHERE draft_id = ?", (draft_id,)
     ).fetchall()
     assert [r["id"] for r in remaining] == [new_id]
+
+
+# (c-2) #98 후속: label이 공백뿐인 응답. 빈 문자열과 똑같이 LABEL_MISSING이어야 한다
+# (compute_errors가 strip() 뒤 비었는지 본다). 저장은 받은 그대로 한다
+@pytest.mark.parametrize("blank_label", [" ", "   ", "\t", "\n", "　"])
+def test_infer_flags_label_missing_when_label_is_whitespace_only(
+    client, db, seed_user_id, monkeypatch, blank_label
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_document(db, draft_id, masked_text="문서 내용")
+    _llm_returns(
+        monkeypatch,
+        [
+            {
+                "label": blank_label,
+                "format_code": "name",
+                "required": True,
+                "description": "설명",
+                "bbox": _BBOX,
+            }
+        ],
+    )
+
+    res = infer(client, draft_id)
+
+    assert res.status_code == 200
+    body = res.json()
+    field = body["fields"][0]
+    assert field["label"] == blank_label
+    assert body["errors"] == [{"field_id": field["id"], "code": "LABEL_MISSING"}]
+
+
+# (c-3) #98 후속: bbox가 객체이긴 하지만 안이 L1 스키마 모양이 아닌 응답.
+# _validate_field_shape는 bbox가 객체인지만 보므로 저장까지 가고, compute_errors의
+# _has_bbox가 page·x·y·w·h 각각이 숫자(bool 제외)인지 보고 BBOX_MISSING을 낸다
+@pytest.mark.parametrize(
+    "bad_bbox",
+    [
+        {"page": 1, "x": 0.1, "y": 0.1, "w": 0.2},  # h 누락
+        {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.02},  # page 누락
+        {"page": 1, "x": 0.1, "y": 0.1, "w": 0.2, "h": None},  # null
+        {"page": 1, "x": "0.1", "y": 0.1, "w": 0.2, "h": 0.02},  # 숫자 문자열
+        {"page": "1", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.02},
+        {"page": 1, "x": True, "y": 0.1, "w": 0.2, "h": 0.02},  # bool은 int지만 거절
+        {"page": True, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.02},
+        {"page": 1, "x": [0.1], "y": 0.1, "w": 0.2, "h": 0.02},
+    ],
+    ids=[
+        "h_missing",
+        "page_missing",
+        "h_null",
+        "x_string",
+        "page_string",
+        "x_bool",
+        "page_bool",
+        "x_list",
+    ],
+)
+def test_infer_flags_bbox_missing_when_bbox_values_are_partial_or_not_numbers(
+    client, db, seed_user_id, monkeypatch, bad_bbox
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_document(db, draft_id, masked_text="문서 내용")
+    _llm_returns(
+        monkeypatch,
+        [
+            {
+                "label": "성명",
+                "format_code": "name",
+                "required": True,
+                "description": "설명",
+                "bbox": bad_bbox,
+            }
+        ],
+    )
+
+    res = infer(client, draft_id)
+
+    assert res.status_code == 200
+    body = res.json()
+    field = body["fields"][0]
+    assert field["bbox"] == bad_bbox
+    assert body["errors"] == [{"field_id": field["id"], "code": "BBOX_MISSING"}]
+
+
+# (c-4) 반대쪽: 정수 좌표와 추가 키가 있어도 정상 bbox다 (숫자면 int·float 모두 받는다)
+def test_infer_accepts_integer_bbox_values_and_extra_keys(
+    client, db, seed_user_id, monkeypatch
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_document(db, draft_id, masked_text="문서 내용")
+    _llm_returns(
+        monkeypatch,
+        [
+            {
+                "label": "성명",
+                "format_code": "name",
+                "required": True,
+                "description": "설명",
+                "bbox": {"page": 1, "x": 0, "y": 0, "w": 1, "h": 1, "extra": "x"},
+            }
+        ],
+    )
+
+    res = infer(client, draft_id)
+
+    assert res.status_code == 200
+    # 오류가 없으면 errors 키 자체를 넣지 않는다 (_fields_response)
+    assert "errors" not in res.json()
