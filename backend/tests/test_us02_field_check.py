@@ -1,4 +1,5 @@
 # US-02: 입력 항목 확인과 확정 (FIELD-CHECK-API.md 항목 1·3)
+import pytest
 from conftest import insert_draft, insert_form_field
 
 FIELDS_PATH = "/api/drafts/{}/fields"
@@ -230,3 +231,56 @@ def test_us02_get_fields_includes_options(client, db, seed_user_id):
     fields = res.json()["fields"]
     assert fields[0]["options"] == ["동의합니다", "동의하지 않습니다"]
     assert fields[1]["options"] is None
+
+
+# #98 후속: LABEL_MISSING·BBOX_MISSING도 FORMAT_CODE_INVALID처럼 확정을 막는다.
+# 400 FIELDS_INVALID에 오류가 실리고, 단계·확정 시각은 그대로다
+@pytest.mark.parametrize(
+    ("overrides", "expected_code"),
+    [
+        ({"label": ""}, "LABEL_MISSING"),
+        ({"label": "   "}, "LABEL_MISSING"),
+        ({"bbox": {}}, "BBOX_MISSING"),
+        ({"bbox": {"page": 1, "x": 0.1, "y": 0.1, "w": 0.2}}, "BBOX_MISSING"),
+        (
+            {"bbox": {"page": 1, "x": "0.1", "y": 0.1, "w": 0.2, "h": 0.03}},
+            "BBOX_MISSING",
+        ),
+        (
+            {"bbox": {"page": 1, "x": True, "y": 0.1, "w": 0.2, "h": 0.03}},
+            "BBOX_MISSING",
+        ),
+    ],
+    ids=[
+        "label_empty",
+        "label_blank",
+        "bbox_empty",
+        "bbox_partial",
+        "bbox_string",
+        "bbox_bool",
+    ],
+)
+def test_us02_confirm_rejects_label_or_bbox_missing(
+    client, db, seed_user_id, overrides, expected_code
+):
+    draft_id = insert_draft(db, seed_user_id, "수정", "field_check")
+    insert_form_field(db, draft_id, label="성명")  # 정상 항목은 오류에 안 실린다
+    bad_id = insert_form_field(db, draft_id, **overrides)
+
+    res = confirm(client, draft_id)
+
+    assert res.status_code == 400
+    assert res.json() == {
+        "detail": {
+            "code": "FIELDS_INVALID",
+            "errors": [{"field_id": bad_id, "code": expected_code}],
+        }
+    }
+
+    row = db.execute(
+        "SELECT status, step, fields_confirmed_at FROM draft WHERE id = ?",
+        (draft_id,),
+    ).fetchone()
+    assert row["status"] == "수정"
+    assert row["step"] == "field_check"
+    assert row["fields_confirmed_at"] is None
